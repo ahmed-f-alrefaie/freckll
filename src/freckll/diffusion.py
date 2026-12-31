@@ -120,7 +120,8 @@ def diffusion_matrix(species: list[SpeciesFormula], temperature: u.Quantity, pre
     sigmas = np.array([s.diffusion_volume for s in species])
     masses = np.array([s.monoisotopic_mass for s in species])
 
-    mass_matrix = 1 / masses[:, None] + 1 / masses[None, :]
+    # 1 / M_AB, where M_AB = 2 / (1/M_A + 1/M_B) is the mean mass the 0.00143 constant assumes
+    mass_matrix = 0.5 * (1 / masses[:, None] + 1 / masses[None, :])
     cbrt_sigmas = np.cbrt(sigmas)
     sigma_matrix = (cbrt_sigmas[:, None] + cbrt_sigmas[None, :]) ** 2
 

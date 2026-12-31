@@ -413,6 +413,10 @@ class Solver(Loggable):
         from ..kinetics import air_density
         from ..ode import convert_fm_to_y, convert_y_to_fm
 
+        # Names used by the input files and the TauREx plugin
+        df_criteria = solver_kwargs.pop("dn_crit", df_criteria)
+        dfdt_criteria = solver_kwargs.pop("dndt_crit", dfdt_criteria)
+
         if transform is None:
             transform = UnityTransform()
         density = air_density(self.temperature, self.pressure)

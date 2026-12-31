@@ -334,7 +334,7 @@ def compute_jacobian_sparse(
 ):
     from .kinetics import gravity_at_height
 
-    go = gravity_at_height(planet_mass, Ro, 0 << u.km).to(u.cm / u.s**2).value
+    go = gravity_at_height(planet_mass, Ro, 0 << u.km).to(u.m / u.s**2).value
     altitude = altitude.to(u.km).value
     Ro = Ro.to(u.km).value
     planet_mass = planet_mass.to(u.kg).value
@@ -376,7 +376,7 @@ def compute_dndt_vertical(
 ):
     from .kinetics import gravity_at_height
 
-    go = gravity_at_height(planet_mass, Ro, 0 << u.km).to(u.cm / u.s**2).value
+    go = gravity_at_height(planet_mass, Ro, 0 << u.km).to(u.m / u.s**2).value
     altitude = altitude.to(u.km).value
     Ro = Ro.to(u.km).value
     planet_mass = planet_mass.to(u.kg).value

@@ -208,16 +208,19 @@ def coeff_inputs():
 def test_species_layer_idx():
     import numpy as np
 
-    from freckll.ode import species_layer_index
+    from freckll.ode import compute_index
 
     spec_idx = 1
     num_species = 10
     num_layers = 5
 
-    result = species_layer_index(spec_idx, num_species, num_layers)
-    array = np.zeros(10 * 5)
+    result = compute_index(spec_idx, np.arange(num_layers), num_species, num_layers)
+    array = np.zeros(num_layers * num_species)
 
     array[result] = 1
-    array = array.reshape(10, 5)
+    array = array.reshape(num_layers, num_species)
 
-    np.testing.assert_array_equal(array[1], np.ones(5))
+    np.testing.assert_array_equal(array[:, spec_idx], np.ones(num_layers))
+    assert array.sum() == num_layers
+    # Layers are stored in reverse order
+    assert result[-1] == spec_idx

@@ -66,7 +66,7 @@ def test_photomolecule_interpolation():
 
     # Interpolate to a new wavelength
     new_wavelengths = [205, 215] * u.nm
-    interpolated_photo_molecule = photo_molecule.interp_to(new_wavelengths)
+    interpolated_photo_molecule = photo_molecule.interp_to(new_wavelengths, 1000 * u.K, 1 * u.bar)
 
     # Check if the interpolated values are correct
     np.testing.assert_allclose(interpolated_photo_molecule.cross_section.wavelength.value, [205.0, 215.0])
@@ -88,13 +88,16 @@ def test_photomolecule_reaction_rate_unit():
     photo_molecule.add_quantum_yield(branch_id, quantum_yield)
 
     # Define a mock flux
-    flux = np.array([1.0, 2.0, 3.0]) * u.W / u.m**2 / u.nm
+    flux = np.array([1.0, 2.0, 3.0]) * u.photon / u.cm**2 / u.s / u.nm
     # Calculate the reaction rate
     reaction_rate = photo_molecule.reaction_rate(branch_id, flux)
 
-    reaction_rate.to(u.s**-1)
+    # Trapezoid of yield * cross-section * flux = [0.5, 2.4, 6.3] over 10 nm steps, in 1/s
+    np.testing.assert_allclose(reaction_rate, 58.0)
 
-    assert True
+    # Energy flux units are converted to photons
+    energy_flux = flux.to(u.W / u.m**2 / u.nm, equivalencies=u.spectral_density(wavelengths))
+    np.testing.assert_allclose(photo_molecule.reaction_rate(branch_id, energy_flux), 58.0)
 
 
 def test_rayleigh():
@@ -104,4 +107,4 @@ def test_rayleigh():
 
     check_cross = rayleigh_species["N2"](wavelength)
 
-    check_cross.to(u.cm**2)
+    check_cross.cross_section.to(u.cm**2)
