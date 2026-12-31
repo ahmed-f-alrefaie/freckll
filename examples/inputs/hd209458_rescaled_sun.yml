@@ -48,7 +48,7 @@ solver:
   dn_crit: 1e-3
   dndt_crit: 1e-6
   max_solve_time: 1 hour
-  rtol: 1e-2
+  rtol: 0.5
   atol: 1e-10
   maxiter: 1000
   enable_diffusion: false
