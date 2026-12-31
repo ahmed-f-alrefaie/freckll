@@ -18,7 +18,7 @@ from taurex.stellar import Star
 import freckll.io.loader as freckll_loader
 from freckll.io import dispatcher as freckll_dispatcher
 from freckll.reactions.photo import StarSpectra
-from freckll.solver import Rosenbrock
+from freckll.utils import interpolate_pressure
 
 DEFAULT_ELEMENTS = ("C", "N", "O", "S")
 DEFAULT_ABUNDANCES = (8.39, 7.86, 8.73, 3.63)
@@ -26,8 +26,8 @@ DEFAULT_ABUNDANCES = (8.39, 7.86, 8.73, 3.63)
 
 DEFAULT_EQUIL_CONFIG = {
     "format": "ace",
-    "abundances": ("H", "He", *DEFAULT_ELEMENTS),
-    "elements": (12.0, 10.92, *DEFAULT_ABUNDANCES),
+    "elements": ("H", "He", *DEFAULT_ELEMENTS),
+    "abundances": (12.0, 10.92, *DEFAULT_ABUNDANCES),
 }
 
 DEFAULT_SOLVER_CONFIG = {
@@ -48,11 +48,6 @@ DEFAULT_SOLVER_CONFIG = {
 _log = logging.getLogger("freckll")
 
 
-def resolve_star(star_string):
-    """Resolves the star into the appropriate SED method."""
-    freckll_loader.star_spectra_loader()
-
-
 class BaseFreckllChemistry(AutoChemistry):
     """Chemistry class for the Disequilibrium."""
 
@@ -68,24 +63,22 @@ class BaseFreckllChemistry(AutoChemistry):
         metallicity: float = 1.0,
         verbose: bool = False,
         override_star_params_taurex: bool = False,
+        incident_angle: u.Quantity = 45.0 * u.deg,
         **kwargs: t.Any,
     ) -> None:
         """Initialize the FreckllChemistry.
-
-
-        Currently only Rosenbrock solver is supported.
-
 
         Args:
             network_config: The chemical network configuration.
             photochemistry_config: The photochemistry configuration.
             initial_equilibrium_config: Initial equilibrium configuration.
-            star_config: Star configuration.
+            star_config: Star configuration. If None, the TauREx star is used.
             solver_config: Solver configuration.
             kzz: Eddy diffusion coefficient.
             ratio_element: Element to use for the C/O ratio.
             metallicity: Metallicity of the atmosphere.
             override_star_params_taurex: Whether to override the star parameters in TauREx.
+            incident_angle: Stellar incident angle, in degrees if unitless. Overridden by ``star_config``.
             **kwargs: Additional keyword arguments.
 
         """
@@ -95,8 +88,15 @@ class BaseFreckllChemistry(AutoChemistry):
 
         self.ratio_element = ratio_element
 
-        self._elements = initial_equilibrium_config["elements"]
-        self._abundances = initial_equilibrium_config["abundances"]
+        network = freckll_dispatcher.dispatch_network(network_config)
+
+        # ACE returns NaN for elements that no species in the network contains
+        network_elements = {ele for s in network.species for ele in s.composition()}
+        self._elements, self._abundances = zip(*[
+            (ele, abu)
+            for ele, abu in zip(initial_equilibrium_config["elements"], initial_equilibrium_config["abundances"])
+            if ele in network_elements
+        ])
 
         self.h_abundance = self._abundances[self._elements.index("H")]
         self.he_h_ratio = 10 ** (self._abundances[self._elements.index("He")] - self.h_abundance)
@@ -113,8 +113,6 @@ class BaseFreckllChemistry(AutoChemistry):
 
         self._ratios: np.ndarray = 10 ** (np.array(self.metal_abundances) - self.ratio_abundance)
 
-        network = freckll_dispatcher.dispatch_network(network_config)
-
         self.network = network
         self.photochemistry = None
         if photochemistry_config:
@@ -128,9 +126,8 @@ class BaseFreckllChemistry(AutoChemistry):
         self.species = [s.true_formula for s in self.network.species]
         self._only_gases_mask = np.array([s.state == "gas" for s in self.network.species])
 
-        self.solver_args = solver_config or DEFAULT_SOLVER_CONFIG.copy()
-
-        self.solver = Rosenbrock(
+        self.solver, self.solver_args = freckll_dispatcher.dispatch_solver(
+            dict(solver_config or DEFAULT_SOLVER_CONFIG),
             self.network,
             self.photochemistry,
         )
@@ -148,6 +145,7 @@ class BaseFreckllChemistry(AutoChemistry):
         self.kzz_arr = kzz
         self._kzz = np.max(kzz)
         self.star_config = star_config
+        self.incident_angle = incident_angle << u.deg
         self.override_star_params_taurex = override_star_params_taurex
         if verbose and not any(isinstance(h, TauRexHandler) for h in _log.handlers):
             _log.handlers = []
@@ -234,7 +232,7 @@ class BaseFreckllChemistry(AutoChemistry):
             ):
                 self.star_config["spectrum"]["radius"] = self.star_taurex.radius << u.m
                 self.star_config["spectrum"]["temperature"] = self.star_taurex.temperature << u.K
-            self.incident_angle = self.star_config.get("incident_angle", 45.0 * u.deg)
+            self.incident_angle = self.star_config.get("incident_angle", self.incident_angle)
 
             self.star = freckll_dispatcher.dispatch_star(
                 self.star_config,
@@ -264,7 +262,8 @@ class BaseFreckllChemistry(AutoChemistry):
             # Since this will come before the TauREx star is initialized we can initialize it here.
             wl = np.arange(1, 901) << u.nm
 
-            wn = wl.to(u.k, equivalencies=u.spectral()).value
+            # TauREx grids are in increasing wavenumber
+            wn = wl[::-1].to(u.k, equivalencies=u.spectral()).value
 
             self.star_taurex.initialize(wn)
 
@@ -273,9 +272,8 @@ class BaseFreckllChemistry(AutoChemistry):
             star = freckll_dispatcher.StarData(
                 spectra=StarSpectra(
                     wavelength=wl,
-                    spectra=sed[::-1],
+                    flux=sed[::-1],
                     reference_distance=self.star_taurex.radius << u.m,
-                    incident_angle=self.incident_angle,
                 ),
                 incident_angle=self.incident_angle,
             )
@@ -395,7 +393,7 @@ class FreckllChemistry(BaseFreckllChemistry):
     pass
 
 
-def build_star_config(string: str, arg: t.Optional[str] = None) -> t.Union[dict[str, t.Any], str]:
+def build_star_config(string: str, arg: t.Optional[str] = None) -> t.Optional[dict[str, t.Any]]:
     """Builds the star configuration from a string."""
 
     string = string.lower()
@@ -419,16 +417,20 @@ def build_star_config(string: str, arg: t.Optional[str] = None) -> t.Union[dict[
             raise ValueError("Star file path must be provided for 'from-file' star configuration.")  # noqa: TRY003
         return {
             "spectrum": {
+                # Same layout and units as the built-in spectra
                 "format": "from-file",
+                "filename": arg,
                 "flux_column": 1,
                 "spectral_column": 0,
-                "flux_unit": u.W / (u.m**2 * u.micron),
-                "spectral_unit": u.photon / u.cm**2 / u.s / u.nm,
+                "flux_unit": u.photon / u.cm**2 / u.s / u.nm,
+                "spectral_unit": u.nm,
                 "reference_distance": 1.0 * u.AU,
+                "comments": "#",
             }
         }
     elif string.startswith("from-taurex"):
         return None
+    raise ValueError(f"Unknown star method '{string}'.")  # noqa: TRY003
 
 
 class FreckllChemistryInput(BaseFreckllChemistry):
@@ -482,12 +484,6 @@ class FreckllChemistryInput(BaseFreckllChemistry):
         elements = elements or DEFAULT_ELEMENTS
         abundances = abundances or DEFAULT_ABUNDANCES
 
-        if network_config.startswith("venot-methanol"):
-            # Remove S
-            elements, abundances = list(
-                zip(*tuple((ele, abun) for ele, abun in zip(elements, abundances) if ele != "S"))
-            )
-
         elements = ("H", "He", *tuple(elements))
         abundances = (h_abundance, he_dex, *tuple(abundances))
 
@@ -522,7 +518,6 @@ class FreckllChemistryInput(BaseFreckllChemistry):
             kzz=kzz << u.cm**2 / u.s,
             ratio_element=ratio_element,
             metallicity=metallicity,
-            incident_angle=kwargs.get("incident_angle", 45.0 * u.deg),
             override_star_params_taurex=True,  # Should be True for input file format
             verbose=verbose,
             **kwargs,
@@ -538,17 +533,33 @@ class FreckllChemistryInput(BaseFreckllChemistry):
 class FreckllChemistryFile(BaseFreckllChemistry):
     """Chemistry class for the Disequilibrium."""
 
-    def __init__(self, input_file: PathLike, ratio_element: str, metallicity: float, kzz: u.Quantity) -> None:
-        """Initialize the FreckllChemistryFile."""
-        from freckll.io.yaml import load_yaml
+    def __init__(
+        self,
+        input_file: PathLike,
+        ratio_element: str = "O",
+        metallicity: float = 1.0,
+        kzz: t.Optional[u.Quantity] = None,
+    ) -> None:
+        """Initialize the FreckllChemistryFile.
 
-        input_data = load_yaml(input_file)
+        Args:
+            input_file: The path to the FRECKLL YAML input file.
+            ratio_element: Element to use for the metal ratios.
+            metallicity: Metallicity of the atmosphere.
+            kzz: Eddy diffusion coefficient, in cm2/s if unitless. If None, the profile in the
+                file is used, interpolated to the TauREx pressure grid.
 
+        """
+        from freckll.io.yaml import load_yaml_from_file
+
+        input_data = load_yaml_from_file(input_file)
+
+        self._file_atmosphere = None
         if kzz is None:
-            atmosphere_data = freckll_dispatcher.dispatch_atmosphere(
+            self._file_atmosphere = freckll_dispatcher.dispatch_atmosphere(
                 input_data["atmosphere"],
             )
-            kzz = atmosphere_data.kzz
+            kzz = self._file_atmosphere.kzz
 
         super().__init__(
             network_config=input_data["network"],
@@ -556,12 +567,22 @@ class FreckllChemistryFile(BaseFreckllChemistry):
             initial_equilibrium_config=input_data.get("thermochemistry", {}),
             star_config=input_data.get("star"),
             solver_config=input_data.get("solver", {}),
-            kzz=kzz,
+            kzz=kzz << u.cm**2 / u.s,
             ratio_element=ratio_element,
             metallicity=metallicity,
-            incident_angle=input_data.get("incident_angle", 45.0 * u.deg),
             override_star_params_taurex=True,  # Should be True for input file format
         )
+
+    def initialize_chemistry(
+        self, nlayers=100, temperature_profile=None, pressure_profile=None, altitude_profile=None
+    ) -> None:
+        """Initializes the chemistry, see :class:`BaseFreckllChemistry`."""
+        if self._file_atmosphere is not None:
+            file_pressure = self._file_atmosphere.pressure
+            # Hold the end values outside the range of the file
+            pressure = np.clip(pressure_profile << u.Pa, file_pressure.min(), file_pressure.max())
+            self.kzz_arr = interpolate_pressure(file_pressure, self._file_atmosphere.kzz, pressure)
+        super().initialize_chemistry(nlayers, temperature_profile, pressure_profile, altitude_profile)
 
     @classmethod
     def input_keywords(cls):
@@ -593,14 +614,14 @@ def create_taurex_objects_from_file(
         input_data["atmosphere"],
     )
 
-    kzz = atmosphere_data.kzz
-
     pressure_profile = ArrayPressureProfile(
         atmosphere_data.pressure.to(u.Pa).value,
     )
+    # TauREx 3.3.0 stores pressure_array but reads pressure_profile
+    pressure_profile.pressure_profile = pressure_profile.pressure_array
     temperature_profile = TemperatureArray(
         atmosphere_data.temperature.to(u.K).value,
-        pressure_profile=atmosphere_data.pressure.to(u.Pa).value,
+        p_points=atmosphere_data.pressure.to(u.Pa).value,
     )
 
     planet = freckll_dispatcher.dispatch_planet(input_data["planet"])
@@ -608,14 +629,13 @@ def create_taurex_objects_from_file(
     taurex_planet = Planet(
         planet_mass=planet.mass.to(u.Mjup).value,
         planet_radius=planet.radius.to(u.Rjup).value,
-        planet_sma=planet.distance.to(u.AU).value,
+        planet_sma=None if planet.distance is None else planet.distance.to(u.AU).value,
     )
 
     freckll_chemistry = FreckllChemistryFile(
         input_file=input_file,
         ratio_element=ratio_element,
         metallicity=metallicity,
-        kzz=kzz,
     )
 
     return (
