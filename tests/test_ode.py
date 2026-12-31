@@ -224,3 +224,53 @@ def test_species_layer_idx():
     assert array.sum() == num_layers
     # Layers are stored in reverse order
     assert result[-1] == spec_idx
+
+
+def test_dilution_matches_constant_pressure_dissociation():
+    """H2 -> 2H at constant pressure has an analytic solution."""
+    from scipy.integrate import solve_ivp
+
+    from freckll.ode import dilution_term
+
+    def rhs(t, y):
+        vmr = y[:, None]
+        rate = np.array([-vmr[0], 2 * vmr[0]])
+        return (rate + dilution_term(rate, vmr)).ravel()
+
+    solution = solve_ivp(rhs, (0, 3), [1.0, 0.0], rtol=1e-10, atol=1e-12)
+
+    # exp(-t) molecules of H2 and 2 * (1 - exp(-t)) of H remain per initial molecule
+    remaining = np.exp(-solution.t)
+    np.testing.assert_allclose(solution.y[0], remaining / (2 - remaining), rtol=1e-7)
+    np.testing.assert_allclose(solution.y.sum(axis=0), 1.0, rtol=1e-9)
+
+
+def test_dilution_jacobian():
+    """The dilution Jacobian matches finite differences."""
+    from scipy import sparse
+
+    from freckll.ode import construct_dilution_jacobian_sparse, convert_fm_to_y, convert_y_to_fm, dilution_term
+
+    num_species, num_layers = 4, 3
+    rng = np.random.default_rng(1)
+    vmr = rng.random((num_species, num_layers))
+    coupling = rng.normal(size=(num_layers, num_species, num_species))
+
+    def rate(vmr):
+        return np.einsum("lij,jl->il", coupling, vmr**2)
+
+    def dilution(y):
+        vmr = convert_y_to_fm(y, num_species, num_layers)
+        return convert_fm_to_y(dilution_term(rate(vmr), vmr))
+
+    y = convert_fm_to_y(vmr)
+    step = 1e-6
+    expected = np.column_stack([
+        (dilution(y + dy) - dilution(y - dy)) / (2 * step) for dy in step * np.eye(num_species * num_layers)
+    ])
+
+    # Layers are stored in reverse order
+    rate_jacobian = sparse.block_diag([coupling[i] * 2 * vmr[:, i] for i in reversed(range(num_layers))], format="csc")
+    result = construct_dilution_jacobian_sparse(rate_jacobian, rate(vmr), vmr)
+
+    np.testing.assert_allclose(result.toarray(), expected, atol=1e-7)

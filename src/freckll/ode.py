@@ -143,7 +143,6 @@ def construct_jacobian_vertical_terms(
     """Construct the Jacobian for the vertical terms."""
     from freckll import kinetics
 
-    atmos_shape = masses.shape + mu.shape
     with np.errstate(all="ignore"):
         delta_z, delta_z_plus, delta_z_minus, inv_dz, inv_dz_plus, inv_dz_minus = kinetics.deltaz_terms(altitude)
 
@@ -288,6 +287,56 @@ def construct_jacobian_reaction_terms_sparse(
     rows, columns, data = construct_jacobian_reaction_terms(loss_reactions, species, number_density, k)
     neq = number_density.size
     return sparse.csc_matrix((data, (columns, rows)), shape=(neq, neq))
+
+
+def dilution_term(dvmr_dt: FreckllArray, vmr: FreckllArray) -> FreckllArray:
+    r"""Correct the VMR rate of change for the change in total number of molecules.
+
+    At fixed pressure and temperature the total density $n$ is fixed, so when reactions
+    create or destroy molecules (e.g. H2 -> 2H) the gas expands or contracts and every
+    species is diluted:
+
+    $$
+    \frac{dy_i}{dt} = f_i - \frac{y_i}{\sum_j y_j} \sum_j f_j
+    $$
+
+    This keeps $\sum_i y_i$ constant.
+
+    Args:
+        dvmr_dt: Rate of change without dilution, $f$.
+        vmr: The volume mixing ratio.
+
+    Returns:
+        The term to add to the rate of change.
+    """
+    return -vmr * ksum(dvmr_dt, k=4) / np.sum(vmr, axis=0)
+
+
+def construct_dilution_jacobian_sparse(
+    reaction_jacobian: sparse.csc_matrix, dvmr_dt: FreckllArray, vmr: FreckllArray
+) -> sparse.csc_matrix:
+    """Construct the Jacobian of the dilution term.
+
+    The derivative of the summed vertical transport is left out. It would couple all species
+    in neighbouring layers, which does not fit in the band used by the banded solvers. For eddy
+    mixing it is zero for any change that preserves the VMR sum.
+
+    Args:
+        reaction_jacobian: The Jacobian of the reaction terms.
+        dvmr_dt: Rate of change without dilution.
+        vmr: The volume mixing ratio.
+    """
+    num_species, num_layers = vmr.shape
+    # Sums over the species of each layer
+    layer_sum = sparse.kron(sparse.eye(num_layers), np.ones((1, num_species)), format="csc")
+
+    y = convert_fm_to_y(vmr)
+    total = layer_sum @ y
+    expansion = (layer_sum @ convert_fm_to_y(dvmr_dt)) / total
+
+    d_expansion = sparse.diags(1 / total) @ (layer_sum @ reaction_jacobian - sparse.diags(expansion) @ layer_sum)
+
+    return -(sparse.diags(layer_sum.T @ expansion) + sparse.diags(y) @ layer_sum.T @ d_expansion).tocsc()
 
 
 def construct_vertical_jacobian(
