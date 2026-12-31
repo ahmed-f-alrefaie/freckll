@@ -39,7 +39,7 @@ DEFAULT_SOLVER_CONFIG = {
     "dndt_crit": 1e-6,
     "max_solve_time": 99.0 * u.hour,
     "enable_diffusion": False,
-    "rtol": 1e-2,
+    "rtol": 0.5,
     "atol": 1e-15,
     "maxiter": 1000,
 }
@@ -456,7 +456,7 @@ class FreckllChemistryInput(BaseFreckllChemistry):
         dndt_crit: float = 1e-6,
         max_solve_time_hour: float = 1,
         enable_diffusion: bool = False,
-        rtol: float = 1e-2,
+        rtol: t.Optional[float] = None,
         atol: float = 1e-15,
         maxiter: int = 1000,
         verbose: bool = True,

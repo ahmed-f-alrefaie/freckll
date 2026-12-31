@@ -306,6 +306,9 @@ def jac(
 
 
 class Solver(Loggable):
+    default_atol = 1e-25
+    default_rtol = 1e-2
+
     def __init__(self, network: ChemicalNetwork, photochemistry: Optional[PhotoChemistry] = None):
         """Initialize the solver."""
         super().__init__()
@@ -390,8 +393,8 @@ class Solver(Loggable):
         enable_diffusion: bool = False,
         enable_settling: bool = False,
         transform: Transform = None,
-        atol: float = 1e-25,
-        rtol: float = 1e-2,
+        atol: Optional[float] = None,
+        rtol: Optional[float] = None,
         df_criteria: float = 1e-3,
         dfdt_criteria: float = 1e-8,
         **solver_kwargs,
@@ -404,8 +407,8 @@ class Solver(Loggable):
             enable_diffusion: Whether to enable molecular diffusion.
             enable_settling: Whether to enable settling.
             transform: The transform to use.
-            atol: The absolute tolerance.
-            rtol: The relative tolerance.
+            atol: The absolute tolerance. If None, the default of the solver is used.
+            rtol: The relative tolerance. If None, the default of the solver is used.
             df_criteria: The criteria for convergence.
             dfdt_criteria: The criteria for convergence.
             **solver_kwargs: Additional arguments for the solver.
@@ -471,8 +474,8 @@ class Solver(Loggable):
             t_span[1],
             num_species,
             transform=transform,
-            atol=atol,
-            rtol=rtol,
+            atol=self.default_atol if atol is None else atol,
+            rtol=self.default_rtol if rtol is None else rtol,
             df_criteria=df_criteria,
             dfdt_criteria=dfdt_criteria,
             **solver_kwargs,

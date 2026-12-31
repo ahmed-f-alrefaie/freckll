@@ -1,3 +1,4 @@
+import math
 import time
 from collections import deque
 from typing import Optional
@@ -11,17 +12,17 @@ from .solver import DyCallable, JacCallable, Solver, SolverOutput, convergence_t
 from .transform import Transform, UnityTransform
 
 
-def update_timestep(timestep: float, rtol: float, error: float):
-    """Updates the timestep based on the error and the desired tolerance.
+def update_timestep(timestep: float, error: float, min_factor: float = 0.1, max_factor: float = 10.0) -> float:
+    """Updates the timestep based on the error.
 
     Args:
-        timestep (float): The current timestep.
-        rtol (float): The relative tolerance.
-        error (float): The estimated error.
-
+        timestep: The current timestep.
+        error: The estimated error, as a fraction of the tolerance.
+        min_factor: The smallest factor to change the timestep by.
+        max_factor: The largest factor to change the timestep by.
 
     """
-    return 0.9 * timestep * (rtol / error) ** 0.5
+    return timestep * min(max_factor, max(min_factor, 0.9 / math.sqrt(max(error, 1e-10))))
 
 
 def step_second_order_rosenbrock(f: DyCallable, jac: JacCallable, y: FreckllArray, t: float, h: float) -> FreckllArray:
@@ -30,8 +31,6 @@ def step_second_order_rosenbrock(f: DyCallable, jac: JacCallable, y: FreckllArra
     Implementation based on VULCAN paper Tsai et al 2017 ApJS 228 Eq. A9
 
     """
-    import math
-
     from scipy import sparse
     from scipy.sparse import linalg as spla
 
@@ -42,20 +41,18 @@ def step_second_order_rosenbrock(f: DyCallable, jac: JacCallable, y: FreckllArra
     with np.errstate(all="ignore"):
         rhs = f(t, y)
 
-        k1 = spla.spsolve(lhs, rhs, use_umfpack=True)
-        # k1 = spla.lgmres(lhs, rhs, M=M, atol=1e-25)[0]
+        try:
+            solve = spla.splu(lhs).solve
+        except RuntimeError:  # Singular matrix
+            return None
+        k1 = solve(rhs)
 
         new_f = f(t, y + h * k1) - 2 * k1
 
         if np.any(np.isnan(new_f)):
             return None
 
-        k2 = spla.spsolve(lhs, new_f, use_umfpack=True)
-        # k2 = spla.lgmres(
-        #    lhs,
-        #    new_f,
-        #    M=M, atol=1e-25,
-        # )[0]
+        k2 = solve(new_f)
 
         y_new = y + (1.5 * k1 + 0.5 * k2) * h
 
@@ -88,17 +85,20 @@ class Rosenbrock(Solver):
 
     The error is estimated as:
 
-    $$error = |y_{new} - y + k_1 h|$$
+    $$error = \max \frac{|y_{new} - (y + k_1 h)|}{atol + rtol \max(y, y_{new})}$$
 
-    The timestep is updated using the formula:
+    The step is rejected if $error > 1$. In both cases the next timestep is:
 
-    $$h_{new} = 0.9 h \left( \frac{rtol}{error} \right)^{0.5}$$
+    $$h_{new} = 0.9 h \, error^{-0.5}$$
 
-
-
+    limited to between `timestep_reject_factor` and 10 times the current one.
 
 
     """
+
+    # The steady state does not depend on rtol, so favour speed
+    default_atol = 1e-15
+    default_rtol = 0.5
 
     def _run_solver(  # noqa: C901
         self,
@@ -109,8 +109,8 @@ class Rosenbrock(Solver):
         t1: float,
         num_species: int,
         transform: Transform,
-        atol: float = 1e-25,
-        rtol: float = 1e-3,
+        atol: float = default_atol,
+        rtol: float = default_rtol,
         df_criteria: float = 1e-3,
         dfdt_criteria: float = 1e-8,
         initial_step: float = 1e-13,
@@ -119,7 +119,7 @@ class Rosenbrock(Solver):
         tiny: float = 1e-50,
         nevals: int = 200,
         strict: bool = False,
-        maxiter: Optional[int] = 100,
+        maxiter: Optional[int] = 1000,
         max_solve_time: Optional[u.Quantity] = None,
         **kwargs,
     ) -> SolverOutput:
@@ -137,7 +137,8 @@ class Rosenbrock(Solver):
             df_criteria: The criteria for convergence.
             dfdt_criteria: The criteria for convergence.
             initial_step: The initial step size.
-            timestep_reject_factor: The factor to reduce the timestep by on rejection.
+            timestep_reject_factor: The factor to reduce the timestep by when a step fails, and
+                the most it is reduced by when the error is too large.
             minimum_step: The minimum step size.
             tiny: A small value to avoid division by zero.
             neval: The number of time evaluations to store.
@@ -145,7 +146,8 @@ class Rosenbrock(Solver):
             maxiter: The maximum number of iterations.
             max_solve_time: The maximum time to spend solving the ODE.
         """
-        import math
+        if atol < 1e-20:
+            self.warning("atol of %4.2E is below what double precision can follow, the solver may stall", atol)
 
         h = initial_step
         y = np.copy(y0)
@@ -182,68 +184,48 @@ class Rosenbrock(Solver):
             current_time = time.time() - start_time
             # Break if the maximum number of iterations is reached
             if maxiter and iterations > maxiter:
-                ys.append(y)
                 self.info("Maximum iterations reached")
                 break
 
             if max_solve_time is not None and current_time > max_solve_time:
                 self.info("Maximum solve time reached")
-                ys.append(y)
                 success = False
                 break
 
+            # Do not step past the end
+            h = min(h, t1 - t)
+
             y_transform = transform.transform(y)
 
+            # NaN marks a failed step
+            error = np.nan
             try:
                 result = step_second_order_rosenbrock(f, jac, y_transform, t, h)
+                if result is not None:
+                    y_new, y_error = result
+                    y_new = transform.inverse_transform(y_new)
+
+                    # If we are under strict conditions then the step fails if values are negative.
+                    if not strict and isinstance(transform, UnityTransform):
+                        y_new = np.maximum(y_new, tiny)
+
+                    test_f = f(t, transform.transform(y_new))
+
+                    if np.all(np.isfinite(y_new) & np.isfinite(test_f) & (y_new >= 0)):
+                        # Convert the error from the transformed variable to y
+                        y_error = y_error / np.abs(transform.derivative(y_new))
+                        error = np.amax(y_error / (atol + rtol * np.maximum(y, y_new)))
             except AltitudeSolveError:
-                # If we get an altitude solve error, we need to reject the step
                 self.info("Altitude solve error")
                 self.info("Y values: %s %s", y.min(), y.max())
-                h = h * timestep_reject_factor
-                continue
 
-            # Reject
-
-            # Reject the step if the result is None (due to NaN or Inf)
-            if result is None:
-                h = h * timestep_reject_factor
-                continue
-
-            # Check if the step is valid
-            y_new, error = result
-
-            y_new = transform.inverse_transform(y_new)
-            # error = transform.inverse_transform(error)
-
-            if not strict and isinstance(transform, UnityTransform):
-                y_new = np.maximum(y_new, tiny)
-                # fm = convert_y_to_fm(y_new, num_species, self.kzz.size)
-
-                # fm = fm/ksum(fm, k=4)
-
-                # y_new = convert_fm_to_y(fm)
-
-            # If we are under strict conditions then reject the step if valeus are negative.
-            test_f = f(t, transform.transform(y_new))
-
-            # Check for NaN or Inf in the new values
-            if np.any(np.isnan(y_new) | np.isinf(y_new) | np.isnan(test_f) | (y_new < 0)):
-                self.info("Reducing step size")
-                # Reject the step and reduce the timestep
-                h = h * timestep_reject_factor
-                # If the new step is too small,
+            if not error <= 1:
+                self.info("Rejected step of %4.2E, error/tolerance: %4.2E", h, error)
+                h = h * timestep_reject_factor if np.isnan(error) else update_timestep(h, error, timestep_reject_factor)
                 if h < minimum_step:
                     self.info("Minimum step size reached")
                     break
-
-                h = max(h, minimum_step)
                 continue
-
-            if h == 0:
-                self.info("Zero step size")
-                ys.append(y)
-                break
 
             # Accept the step
             track_y.append(y_new)
@@ -252,12 +234,7 @@ class Rosenbrock(Solver):
             t += h
             track_t.append(t)
 
-            # Determine the new timestep
-            error[y_new < atol] = 0
-            error[y_new < 0] = 0
-            delta = np.amax(error[y_new > 0])
-
-            h = update_timestep(h, rtol, delta)
+            h = update_timestep(h, error)
             output_step(t, test_f, self)
 
             while t_eval_index < len(t_evals) and t >= t_evals[t_eval_index]:

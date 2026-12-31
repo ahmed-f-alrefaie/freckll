@@ -79,9 +79,9 @@ solver:
   dndt_crit: 1e-6
   max_solve_time: 1 hour
   enable_diffusion: false
-  rtol: 1e-2
-  atol: 1e-25
-  maxiter: 100
+  rtol: 0.5
+  atol: 1e-15
+  maxiter: 1000
 ```
 
 We will go through each of the sections in the input file in detail. The input file is divided into the following sections:
@@ -381,8 +381,8 @@ All solvers have these properties:
               vmr: FreckllArray,
               t_span: tuple[float, float],
               enable_diffusion: bool = False,
-              atol: float = 1e-25,
-              rtol: float = 1e-2,
+              atol: float = None,
+              rtol: float = None,
               df_criteria: float = 1e-3,
               dfdt_criteria: float = 1e-8,
 
@@ -394,23 +394,27 @@ All solvers have these properties:
 
 - `t_span` - Format: `list[float,float]` - _Required_ - The start and end time of the simulation - The time span should be in the form of a list (e.g. `[0.0, 1e10]`).
 - `enable_diffusion` - Format: `bool` - _Optional_ - Whether to enable molecular diffusion. Default is `False`.
-- `atol` - Format: `float` - _Optional_ - The absolute tolerance of the solver. Default is `1e-25`.
-- `rtol` - Format: `float` - _Optional_ - The relative tolerance of the solver. Default is `1e-3`.
+- `atol` - Format: `float` - _Optional_ - The absolute tolerance of the solver. Default is `1e-15` for `rosenbrock` and `1e-25` for the others. `rosenbrock` stalls below about `1e-20`.
+- `rtol` - Format: `float` - _Optional_ - The relative tolerance of each step, applied to every species above `atol`. Default is `0.5` for `rosenbrock` and `1e-2` for the others. See [Rosenbrock](#rosenbrock) for advice on choosing it.
 - `df_criteria` (or `dn_crit`) - Format: `float` - _Optional_ - The criteria for convergence of the solver. - Defined as $|y_{i} - y_{i-1}| < \Delta f$. - Default is `1e-3`.
 - `dfdt_criteria` (or `dndt_crit`) - Format: `float` - _Optional_ - The criteria for convergence of the solver. - Defined as $\frac{|y_{i} - y_{i-1}|}{t_i - t_{i-1}} < \frac{\Delta f}{\Delta t}$. - Default is `1e-8`.
 
 ### Rosenbrock
 
+Steps with an error larger than the tolerance are rejected and retried with a smaller step.
+If you only need the steady state, use a loose `rtol` such as `0.5`: it does not change the result but needs far fewer steps.
+Use `1e-2` or smaller if you need the evolution with time, and increase `maxiter` to match.
+
 The `rosenbrock` solver has the following additional properties:
 
-- `maxiter` - Format: `int` - _Optional_ - The maximum number of iterations for the solver. Default is `100`.
+- `maxiter` - Format: `int` - _Optional_ - The maximum number of iterations for the solver. Default is `1000`.
 - `nevals` - Format: `int` - _Optional_ - The number of evaluations to store in the solution. - These are evenly spaced in $\log_{10}(t)$. - The results are interpolated to these points. - Default is `200`.
 - `timestep_reject_factor`
 
       - Format: `float`
       - _Optional_
       - The factor by which to reduce the timestep if the solver fails a step.
-      - Default is `0.5`.
+      - Default is `0.1`.
 
 - `max_solve_time` - Format: `[time]` - _Optional_ - The maximum time to run the solver. Default is `None`
 
@@ -426,8 +430,8 @@ solver:
   dndt_crit: 1e-6
   max_solve_time: 1 hour
   enable_diffusion: false
-  rtol: 1e-2
-  atol: 1e-25
+  rtol: 0.5
+  atol: 1e-15
 ```
 
 ### Vode

@@ -19,7 +19,7 @@ dn_crit=1e-3
 dndt_crit=1e-6
 max_solve_time_hour=1
 enable_diffusion= False
-rtol= 1e-2
+rtol= 0.5
 atol= 1e-15
 
 [Temperature]

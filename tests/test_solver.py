@@ -7,7 +7,8 @@ import pytest
 from astropy import units as u
 from scipy import sparse
 
-from freckll.solver import BDF, LSODA
+from freckll.kinetics import AltitudeSolveError
+from freckll.solver import BDF, LSODA, Rosenbrock
 from freckll.solver.solver import Solver
 from freckll.solver.transform import Log10Transform, LogitTransform, LogTransform, UnityTransform
 
@@ -72,3 +73,87 @@ def test_convergence_settings_reach_solver(names):
 
     assert received["df_criteria"] == 0.25
     assert received["dfdt_criteria"] == 0.125
+
+
+def _decay(rtol, f=None, **kwargs):
+    """Integrate an abundant and a trace species that both decay, with a known solution."""
+    rates = np.array([0.1, 3.0])
+    y0 = np.array([1.0, 1e-8])
+    result = Rosenbrock(None)._run_solver(
+        f or (lambda t, y: -rates * y),
+        lambda t, y: sparse.diags(-rates, format="csc"),
+        y0,
+        0.0,
+        1.0,
+        num_species=2,
+        transform=UnityTransform(),
+        rtol=rtol,
+        atol=1e-20,
+        maxiter=10000,
+        **kwargs,
+    )
+    assert result["success"]
+    assert result["times"][-1] == 1.0
+    return result, np.abs(result["y"][-1] / (y0 * np.exp(-rates)) - 1)
+
+
+def test_rosenbrock_rtol_is_relative():
+    """rtol controls the accuracy of a trace species too. It is per step, so errors add up a little."""
+    _, loose = _decay(1e-2)
+    _, tight = _decay(1e-4)
+    assert loose.max() < 5e-2
+    assert tight.max() < 5e-4
+
+
+def test_rosenbrock_rejects_inaccurate_steps():
+    """A first step that is far too large is retried instead of accepted."""
+    result, error = _decay(1e-3, initial_step=1.0)
+    assert len(result["times"]) > 2
+    assert error.max() < 5e-3
+
+
+def test_rosenbrock_rejects_failed_altitude():
+    """A step to a state without a valid altitude is retried."""
+    calls = []
+
+    def f(t, y):
+        calls.append(y)
+        # The third call evaluates the new state of the first step
+        if len(calls) == 3:
+            raise AltitudeSolveError
+        return -np.array([0.1, 3.0]) * y
+
+    _, error = _decay(1e-3, f=f)
+    assert error.max() < 5e-3
+
+
+def test_rosenbrock_times_match_solution_when_stopped():
+    """Stopping early must not store more solutions than times."""
+    result = Rosenbrock(None)._run_solver(
+        lambda t, y: -y,
+        lambda t, y: sparse.diags(-np.ones(2), format="csc"),
+        np.ones(2),
+        0.0,
+        1.0,
+        num_species=2,
+        transform=UnityTransform(),
+        maxiter=3,
+    )
+    assert not result["success"]
+    assert len(result["times"]) == len(result["y"])
+
+
+@pytest.mark.parametrize("solver", [Rosenbrock, BDF])
+def test_solver_specific_default_tolerances(solver, monkeypatch):
+    received = {}
+
+    def record(self, f, jac, y0, t0, t1, num_species, **kwargs):
+        received.update(kwargs)
+        return {"num_jac_evals": 0, "num_dndt_evals": 0, "success": True, "times": [t0], "y": [y0]}
+
+    monkeypatch.setattr(solver, "_run_solver", record)
+    instance = solver(SimpleNamespace(masses=np.ones(2) * u.u, species=["H2", "He"]))
+    instance.temperature = np.full(3, 1000.0) * u.K
+    instance.pressure = np.ones(3) * u.bar
+    instance.solve(np.full((2, 3), 0.5), (0.0, 1.0))
+    assert (received["atol"], received["rtol"]) == (solver.default_atol, solver.default_rtol)
