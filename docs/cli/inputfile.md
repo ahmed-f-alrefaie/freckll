@@ -396,8 +396,8 @@ All solvers have these properties:
 - `enable_diffusion` - Format: `bool` - _Optional_ - Whether to enable molecular diffusion. Default is `False`.
 - `atol` - Format: `float` - _Optional_ - The absolute tolerance of the solver. Default is `1e-25`.
 - `rtol` - Format: `float` - _Optional_ - The relative tolerance of the solver. Default is `1e-3`.
-- `df_criteria` - Format: `float` - _Optional_ - The criteria for convergence of the solver. - Defined as $|y_{i} - y_{i-1}| < \Delta f$. - Default is `1e-3`.
-- `dfdt_criteria` - Format: `float` - _Optional_ - The criteria for convergence of the solver. - Defined as $\frac{|y_{i} - y_{i-1}|}{t_i - t_{i-1}} < \frac{\Delta f}{\Delta t}$. - Default is `1e-8`.
+- `df_criteria` (or `dn_crit`) - Format: `float` - _Optional_ - The criteria for convergence of the solver. - Defined as $|y_{i} - y_{i-1}| < \Delta f$. - Default is `1e-3`.
+- `dfdt_criteria` (or `dndt_crit`) - Format: `float` - _Optional_ - The criteria for convergence of the solver. - Defined as $\frac{|y_{i} - y_{i-1}|}{t_i - t_{i-1}} < \frac{\Delta f}{\Delta t}$. - Default is `1e-8`.
 
 ### Rosenbrock
 

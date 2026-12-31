@@ -55,8 +55,9 @@ def test_taurex3_reduced():
     temperature = np.linspace(3000, 1000, 100)
     pressure = np.logspace(6, -2, 100)
 
-    tau = FreckllChemistryInput(network="venot-methanol-2020-reduced")
+    tau = FreckllChemistryInput(network="venot-methanol-2020-reduced", max_solve_time_hour=0.5)
     assert tau.photochemistry is None
+    assert tau.solver_args["max_solve_time"].to_value("min") == 30
     tau.set_star_planet(star, planet)
     tau.initialize_chemistry(temperature_profile=temperature, pressure_profile=pressure)
 

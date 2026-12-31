@@ -33,7 +33,7 @@ class Transform:
 
         jac_u = jacobian.multiply(s_prime[:, None]).multiply(1 / s_prime)
 
-        jac_u = jac_u + sparse.diags(s_dprime * f * y, 0, shape=jacobian.shape)
+        jac_u = jac_u + sparse.diags(s_dprime * f / s_prime, 0, shape=jacobian.shape)
 
         return jac_u
 
@@ -111,4 +111,4 @@ class LogitTransform(Transform):
 
     def second_derivative(self, y: FreckllArray) -> FreckllArray:
         """Second derivative of the transform function."""
-        return -1 / (y**2 * (1 - y) ** 2)
+        return (2 * y - 1) / (y**2 * (1 - y) ** 2)

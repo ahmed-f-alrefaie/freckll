@@ -558,3 +558,21 @@ def test_invert_two():
 
     np.testing.assert_allclose(k0inv, expected_k0inv)
     np.testing.assert_allclose(keq, expected_keq)
+
+
+def test_plog_outside_table_uses_edge_rate():
+    """Pressures beyond the PLOG table use the nearest tabulated rate."""
+    import numpy as np
+
+    from freckll.reactions.common import plog_interpolate
+
+    rate = plog_interpolate(
+        np.array([0.0, 2.0]),
+        np.array([1e-12, 1e-10]),
+        np.zeros(2),
+        np.zeros(2),
+        np.array([1e-3, 10.0, 1e5]),
+        np.full(3, 1000.0),
+    )
+
+    np.testing.assert_allclose(rate, [1e-12, 1e-11, 1e-10])

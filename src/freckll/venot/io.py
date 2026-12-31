@@ -214,17 +214,20 @@ def _build_species(line: str) -> tuple[bool, str, SpeciesFormula]:
             if int(el) > 0:
                 element_makeup[order] = int(el)
 
+        # Condensed species (e.g. H2Oc) are only identifiable by name
+        state = _species_mapping[formula].state if formula in _species_mapping else None
+
         try:
             species = SpeciesFormula(formula)
         except molmass.FormulaError:
             # If the formula is not valid, we need to decode it
             true_formula = _construct_from_makeup(element_makeup)
-            species = SpeciesFormula(formula, true_formula=true_formula)
+            species = SpeciesFormula(formula, state=state, true_formula=true_formula)
             return True, formula, species
         if species.element_makeup != element_makeup:
             # If the element makeup is not valid, we need to decode it (For example O3P)
             true_formula = _construct_from_makeup(element_makeup)
-            species = SpeciesFormula(formula, true_formula=true_formula)
+            species = SpeciesFormula(formula, state=state, true_formula=true_formula)
             return True, formula, species
 
     return False, "", species

@@ -65,5 +65,5 @@ class LSODA(Solver):
             "num_jac_evals": sol.njev,
             "success": sol.success,
             "times": sol.t,
-            "y": transform.inverse_transform(sol.y),
+            "y": transform.inverse_transform(sol.y.T),
         }

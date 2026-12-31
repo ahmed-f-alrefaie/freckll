@@ -316,7 +316,8 @@ def plog_interpolate(
         log_pressures_diff,
         log_points_diff,
         where=non_zero,
-        out = None,
+        # Outside the table the points coincide: use the edge rate
+        out=np.zeros_like(log_points_diff),
     )
     final = 10**k_interp
 

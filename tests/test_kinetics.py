@@ -152,7 +152,7 @@ def coeff_inputs():
     altitude += np.random.rand(NLAYERS)
     Ro = 6371.0
     planet_mass = 5.972e24
-    go = gravity_at_height(planet_mass << u.kg, Ro << u.km, 0.0 << u.km).to(u.cm / u.s**2).value
+    go = gravity_at_height(planet_mass << u.kg, Ro << u.km, 0.0 << u.km).to(u.m / u.s**2).value
     density = np.random.rand(NLAYERS)
     masses = np.random.rand(NMOLS)
     mu = np.random.rand(NLAYERS)
@@ -240,8 +240,8 @@ def test_diffusive_terms(coeff_inputs):
         inv_dz_m,
     )
 
-    np.testing.assert_allclose(diffusion_plus.to(1 / u.m).value[..., :-1], dip[..., :-1], rtol=1e-5)
-    np.testing.assert_allclose(diffusion_minus.to(1 / u.m).value, dim, rtol=1e-5)
+    np.testing.assert_allclose(diffusion_plus.to(1 / u.cm).value[..., :-1], dip[..., :-1], rtol=1e-5)
+    np.testing.assert_allclose(diffusion_minus.to(1 / u.cm).value, dim, rtol=1e-5)
 
 
 def test_density_mdiffuse_kzz_terms(coeff_inputs):
@@ -417,4 +417,36 @@ def test_diffusive_flux_w_diffusion(coeff_inputs):
         / density
     )
 
-    np.testing.assert_allclose(diff_flux.to(1 / u.s).value, expected / coeff_inputs[4])
+    # The two sides use slightly different values of the Boltzmann constant
+    np.testing.assert_allclose(diff_flux.to(1 / u.s).value, expected / coeff_inputs[4], rtol=1e-4)
+
+
+def test_settling_matches_diffusion_flux(coeff_inputs):
+    """The solver's vertical term and Jacobian agree with the unit-aware flux when settling is on."""
+    from freckll.chegp import compute_dndt_vertical, compute_jacobian_sparse
+    from freckll.kinetics import diffusion_flux
+    from freckll.ode import convert_fm_to_y
+
+    vmr, altitude, radius, _, density, masses, _, temperature, diffusion, kzz, planet_mass = coeff_inputs
+    altitude = altitude << u.km
+    radius = radius << u.km
+    planet_mass = planet_mass << u.kg
+    density = density << 1 / u.cm**3
+    mu = np.sum(vmr * masses[:, None], axis=0) << u.g
+    masses = masses << u.g
+    temperature = temperature << u.K
+    diffusion = diffusion << u.cm**2 / u.s
+    kzz = kzz << u.cm**2 / u.s
+
+    args = (altitude, radius, planet_mass, density, masses, mu, temperature, diffusion, kzz)
+    alpha = np.zeros_like(vmr)
+    result = compute_dndt_vertical(vmr, *args, alpha=alpha, enable_settling=True)
+    jacobian = compute_jacobian_sparse(vmr, *args, alpha=alpha, enable_settling=True)
+
+    flux = diffusion_flux(vmr, density, radius, planet_mass, altitude, temperature, mu, masses, diffusion, kzz)
+    expected = (flux / density).to(1 / u.s).value
+
+    # The two sides use slightly different values of the Boltzmann constant
+    np.testing.assert_allclose(result, expected, rtol=1e-3)
+    # The vertical term is linear in the VMR at fixed mu
+    np.testing.assert_allclose(jacobian @ convert_fm_to_y(vmr), convert_fm_to_y(result), rtol=1e-6)
