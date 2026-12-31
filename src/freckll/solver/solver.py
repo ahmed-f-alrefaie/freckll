@@ -149,7 +149,7 @@ def dndt(
     from ..distill import ksum
     from ..kinetics import alpha_term, solve_altitude_profile
     from ..network import map_production_loss
-    from ..ode import construct_reaction_terms, convert_fm_to_y, convert_y_to_fm
+    from ..ode import construct_reaction_terms, convert_fm_to_y, convert_y_to_fm, dilution_term
 
     y = transform.inverse_transform(y)
     s = transform.derivative(y)
@@ -199,6 +199,7 @@ def dndt(
     products, loss = map_production_loss(reactions)
     reaction_term = construct_reaction_terms(products, loss, network.species, density.size, k=4)
     final = (reaction_term) / density.value + vert_term
+    final += dilution_term(final, vmr)
     # final[vmr < 0] = 0
     return convert_fm_to_y(final) * s
 
@@ -225,10 +226,12 @@ def jac(
     from freckll.distill import ksum
     from freckll.kinetics import alpha_term, solve_altitude_profile
     from freckll.ode import (
+        construct_dilution_jacobian_sparse,
         construct_jacobian_reaction_terms_sparse,
         construct_reaction_terms,
         convert_fm_to_y,
         convert_y_to_fm,
+        dilution_term,
     )
 
     from ..network import map_production_loss
@@ -296,7 +299,8 @@ def jac(
         enable_settling=enable_settling,
     )
 
-    total_mat = vert_mat + react_mat
+    total_mat = vert_mat + react_mat + construct_dilution_jacobian_sparse(react_mat, f, vmr)
+    f += dilution_term(f, vmr)
 
     return transform.transform_jacobian(total_mat, y, convert_fm_to_y(f))
 

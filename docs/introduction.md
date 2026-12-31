@@ -19,6 +19,14 @@ $$
 
 Here, $D_i$ is the molecular diffusion coefficient, $H_i$ is the scale height and $y_i$ the mixing ratio for species $i$, T is the temperature (K) and $K_{zz}$ is the eddy diffusion coefficient.
 
+FRECKLL solves for the mixing ratios at fixed pressure and temperature, so the total number density $n$ of each layer is fixed. Reactions such as $\mathrm{H_2 \rightarrow 2H}$ change the number of molecules, which makes the gas expand or contract and dilutes every species. With $f_i = \frac{1}{n}\left(P_i - L_i - \frac{\partial \phi_i}{\partial z}\right)$, the equation for the mixing ratios is:
+
+$$
+\frac{d y_i}{d t} = f_i - \frac{y_i}{\sum_j y_j} \sum_j f_j
+$$
+
+The last term keeps the mixing ratios summing to one.
+
 ## Distillation
 
 So what is FRECKLL doing differently? Its best to explain which an example. What is the output of this code?
