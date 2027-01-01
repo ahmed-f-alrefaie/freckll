@@ -11,7 +11,7 @@ from ..log import Loggable
 from ..network import ChemicalNetwork, PhotoChemistry
 from ..species import SpeciesFormula
 from ..types import FreckllArray
-from .transform import Transform, UnityTransform
+from .transform import Log10Transform, LogitTransform, LogTransform, Transform, UnityTransform
 
 
 class StellarFluxData(TypedDict):
@@ -406,7 +406,8 @@ class Solver(Loggable):
             t_span: The time span.
             enable_diffusion: Whether to enable molecular diffusion.
             enable_settling: Whether to enable settling.
-            transform: The transform to use.
+            transform: The transform to use. The log, log10 and logit transforms are accepted
+                but ignored with a warning, as long runs do not converge with them.
             atol: The absolute tolerance. If None, the default of the solver is used.
             rtol: The relative tolerance. If None, the default of the solver is used.
             df_criteria: The criteria for convergence.
@@ -425,6 +426,10 @@ class Solver(Loggable):
         dfdt_criteria = solver_kwargs.pop("dndt_crit", dfdt_criteria)
 
         if transform is None:
+            transform = UnityTransform()
+        elif isinstance(transform, (LogTransform, Log10Transform, LogitTransform)):
+            # Steps in these variables do not conserve the elements and long runs never converge
+            self.warning("%s is ignored, the solver steps in normal variables", transform.__class__.__name__)
             transform = UnityTransform()
         density = air_density(self.temperature, self.pressure)
         self.info("Using Transform: %s", transform.__class__.__name__)

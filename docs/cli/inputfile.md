@@ -396,6 +396,7 @@ All solvers have these properties:
 - `enable_diffusion` - Format: `bool` - _Optional_ - Whether to enable molecular diffusion. Default is `False`.
 - `atol` - Format: `float` - _Optional_ - The absolute tolerance of the solver. Default is `1e-15` for `rosenbrock` and `1e-25` for the others. `rosenbrock` stalls below about `1e-20`.
 - `rtol` - Format: `float` - _Optional_ - The relative tolerance of each step, applied to every species above `atol`. Default is `0.5` for `rosenbrock` and `1e-2` for the others. See [Rosenbrock](#rosenbrock) for advice on choosing it.
+- `transform` - Format: `string` - _Optional_ - Default is `unity`. `log`, `log10` and `logit` are accepted but ignored with a warning: long runs do not converge in these variables, so the solver always steps in normal variables.
 - `df_criteria` (or `dn_crit`) - Format: `float` - _Optional_ - The criteria for convergence of the solver. - Defined as $|y_{i} - y_{i-1}| < \Delta f$. - Default is `1e-3`.
 - `dfdt_criteria` (or `dndt_crit`) - Format: `float` - _Optional_ - The criteria for convergence of the solver. - Defined as $\frac{|y_{i} - y_{i-1}|}{t_i - t_{i-1}} < \frac{\Delta f}{\Delta t}$. - Default is `1e-8`.
 

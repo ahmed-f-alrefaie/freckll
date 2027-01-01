@@ -7,6 +7,7 @@ import pytest
 from astropy import units as u
 from scipy import sparse
 
+from freckll.io.dispatcher import dispatch_solver
 from freckll.kinetics import AltitudeSolveError
 from freckll.solver import BDF, LSODA, Rosenbrock
 from freckll.solver.solver import Solver
@@ -157,3 +158,26 @@ def test_solver_specific_default_tolerances(solver, monkeypatch):
     instance.pressure = np.ones(3) * u.bar
     instance.solve(np.full((2, 3), 0.5), (0.0, 1.0))
     assert (received["atol"], received["rtol"]) == (solver.default_atol, solver.default_rtol)
+
+
+@pytest.mark.parametrize("name", ["log", "log10", "logit"])
+def test_nonlinear_transforms_are_ignored_with_a_warning(name, monkeypatch, caplog):
+    """Input files may ask for these, but long runs only converge in normal variables."""
+    received = {}
+
+    def record(self, f, jac, y0, t0, t1, num_species, **kwargs):
+        received.update(kwargs, f=f, jac=jac)
+        return {"num_jac_evals": 0, "num_dndt_evals": 0, "success": True, "times": [t0], "y": [y0]}
+
+    monkeypatch.setattr(Rosenbrock, "_run_solver", record)
+    network = SimpleNamespace(masses=np.ones(2) * u.u, species=["H2", "He"])
+    solver, kwargs = dispatch_solver({"transform": name}, network)
+    solver.temperature = np.full(3, 1000.0) * u.K
+    solver.pressure = np.ones(3) * u.bar
+
+    with caplog.at_level("WARNING", logger="freckll"):
+        solver.solve(np.full((2, 3), 0.5), (0.0, 1.0), **kwargs)
+
+    assert "is ignored" in caplog.text
+    used = [received["transform"], received["f"].keywords["transform"], received["jac"].keywords["transform"]]
+    assert all(isinstance(transform, UnityTransform) for transform in used)
