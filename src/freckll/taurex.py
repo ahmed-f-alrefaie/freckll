@@ -471,6 +471,8 @@ class FreckllChemistryInput(BaseFreckllChemistry):
         """
         logging.getLogger("freckll").addHandler(logging.getLogger("taurex").handlers[-1])
         network_config = network
+        if photochemistry == "auto" and network_config == "veillet-2026":
+            photochemistry = "veillet-2026-photo"
         if photochemistry == "auto" and network_config == "veillet-2024":
             photochemistry = "veillet-2024-photo"
         if photochemistry == "auto" and network_config == "venot-methanol-2020":
@@ -482,6 +484,8 @@ class FreckllChemistryInput(BaseFreckllChemistry):
         he_dex = np.log10(h_he_ratio) + h_abundance
 
         elements = elements or DEFAULT_ELEMENTS
+        if abundances is None and network_config == "veillet-2026":
+            abundances = (*DEFAULT_ABUNDANCES[:3], 7.14)  # Solar sulfur
         abundances = abundances or DEFAULT_ABUNDANCES
 
         elements = ("H", "He", *tuple(elements))

@@ -115,7 +115,11 @@ def dispatch_photochemistry(
     photochemistry_data: dict | str | None, species_list: list[SpeciesFormula]
 ) -> PhotoChemistry | None:
     from ..venot import VenotPhotoChemistry
-    from .loader import default_latest_photonetwork_loader, default_venot_photonetwork_loader
+    from .loader import (
+        default_latest_photonetwork_loader,
+        default_sulfur_photonetwork_loader,
+        default_venot_photonetwork_loader,
+    )
 
     if photochemistry_data is None:
         return None
@@ -123,6 +127,7 @@ def dispatch_photochemistry(
     _dispatcher_map = {
         "venot": VenotPhotoChemistry,
         "venot-methanol-2020-photo": default_venot_photonetwork_loader,
+        "veillet-2026-photo": default_sulfur_photonetwork_loader,
         "veillet-2024-photo": default_latest_photonetwork_loader,
     }
 

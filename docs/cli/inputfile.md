@@ -201,6 +201,7 @@ network: venot-methanol-2020-reduced
 
 The available built-in networks are:
 
+- `veillet-2026` - Full network with sulfur from [Veillet et al. (2026)](https://doi.org/10.1051/0004-6361/202555595). `thermochemistry` must include an abundance for `S` (`7.14` is solar).
 - `veillet-2024` - Full network from [Veillet et al. (2024)](https://www.aanda.org/articles/aa/full_html/2024/02/aa46680-23/aa46680-23.html)
 - `venot-methanol-2020-reduced` - Reduced network for the [Venot et al. (2020)](https://www.aanda.org/articles/aa/full_html/2020/02/aa36697-19/aa36697-19.html) methanol network.
 - `venot-methanol-2020` - Full network for the [Venot et al. (2020)](https://www.aanda.org/articles/aa/full_html/2020/02/aa36697-19/aa36697-19.html) methanol network.
@@ -232,6 +233,7 @@ The `photochemistry` section contains the name of the photochemistry network to 
 Similar to the Network section, the photochemistry section can either be a built-in network or a custom network.
 The following built-in photochemistry networks are available:
 
+- `veillet-2026-photo` - Photochemistry network for the [Veillet et al. (2026)](https://doi.org/10.1051/0004-6361/202555595) network.
 - `veillet-2024-photo` - Photochemistry network for the [Veillet et al. (2024)](https://www.aanda.org/articles/aa/full_html/2024/02/aa46680-23/aa46680-23.html) network.
 - `venot-methanol-2020-photo` - Photochemistry network for the [Venot et al. (2020)](https://www.aanda.org/articles/aa/full_html/2020/02/aa36697-19/aa36697-19.html) methanol network.
 

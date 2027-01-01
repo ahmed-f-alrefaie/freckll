@@ -193,22 +193,28 @@ def load_photolysis_reactions(
     Returns:
         list[PhotoReactionCall]: List of loaded photolysis reactions.
     """
-    from .io import _parse_reaction_line
+    from .io import _decode_species, _parse_reaction_line
+
+    # Names like S1D are only known to the network
+    species = {s.input_formula: s for s in species_list}
+
+    def decode_species(name: str) -> SpeciesFormula:
+        return species[name] if name in species else _decode_species(name)
 
     with open(photodissociation_file) as file:
         lines = file.readlines()
 
     photo_reactions = []
     for line in lines:
-        reactants, products, coeffs = _parse_reaction_line(line)
+        reactants, products, coeffs = _parse_reaction_line(line, decode_species)
         if not reactants or not products:
             continue
         reactant = reactants[0]
         if reactant not in photomolecules:
-            raise ValueError(f"Reactant {reactant} not found in photomolecules.")
+            raise ValueError(f"Reactant {reactant} not found in photomolecules.")  # noqa: TRY003
 
         if len(reactants) > 1:
-            raise ValueError(f"Multiple reactants not supported: {reactants}")
+            raise ValueError(f"Multiple reactants not supported: {reactants}")  # noqa: TRY003
         branch_id = int(coeffs[0])
         reaction_call = PhotoReactionCall(
             species_list=species_list,
