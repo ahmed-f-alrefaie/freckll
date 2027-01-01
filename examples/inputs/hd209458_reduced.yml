@@ -33,7 +33,7 @@ atmosphere:
 
 solver:
   method: rosenbrock
-  t_span: [0.0, 1e4]
+  t_span: [0.0, 1e10]
   max_iter: 100
   nevals: 200
   dn_crit: 1e-3
