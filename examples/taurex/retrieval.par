@@ -1,0 +1,82 @@
+# Retrieval of the metallicity, C/O ratio and mixing of a hot Jupiter. Run with:
+#   taurex -i retrieval.par -R -o retrieval.h5
+# Every spectrum needs its own chemistry, which takes about 3 seconds even with the reduced network and
+# 50 layers. A retrieval needs thousands of them, so expect hours. For a real one, use more live points
+# and a sampler that runs with MPI, such as multinest.
+
+[Global]
+xsec_path = /path/to/xsec
+cia_path = /path/to/cia
+
+[Chemistry]
+chemistry_type = freckll
+network = venot-methanol-2020-reduced
+kzz = 1e9
+metallicity = 1
+
+[Temperature]
+profile_type = isothermal
+T = 1200
+
+[Pressure]
+profile_type = simple
+atm_min_pressure = 1e-1
+atm_max_pressure = 1e6
+nlayers = 50
+
+[Planet]
+planet_type = simple
+planet_mass = 1.13
+planet_radius = 1.13
+planet_distance = 0.03126
+
+[Star]
+star_type = blackbody
+temperature = 5052
+radius = 0.75
+
+[Model]
+model_type = transmission
+
+    [[Absorption]]
+
+    [[CIA]]
+    cia_pairs = H2-H2, H2-He
+
+    [[Rayleigh]]
+
+# Simulate an observation of this planet. For real data, remove [Instrument] and use
+#   observed_spectrum = /path/to/spectrum.dat
+[Observation]
+taurex_spectrum = self
+
+[Instrument]
+instrument = snr
+SNR = 20
+
+[Binning]
+bin_type = manual
+accurate = False
+wavelength_res = 0.8, 5, 50
+
+[Optimizer]
+optimizer = nestle
+num_live_points = 100
+
+[Fitting]
+planet_radius:fit = True
+planet_radius:bounds = 1.0, 1.3
+
+T:fit = True
+T:bounds = 900, 1600
+
+metallicity:fit = True
+metallicity:mode = log
+metallicity:bounds = 0.1, 100
+
+C_O_ratio:fit = True
+C_O_ratio:bounds = 0.1, 2
+
+Kzz:fit = True
+Kzz:mode = log
+Kzz:bounds = 1e6, 1e12

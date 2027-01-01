@@ -16,6 +16,8 @@ nav:
       - Quickstart: cli/quickstart.md
       - CLI program: cli/cli.md
       - Input file: cli/inputfile.md
+  - Examples: examples.md
+  - TauREx: taurex.md
   - Porting Networks: portingnetworks.md
   - Development:
       - Contributing: development/CONTRIBUTING.md

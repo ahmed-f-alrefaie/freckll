@@ -1,0 +1,49 @@
+# WASP-12 b: an ultra-hot Jupiter, here with more carbon than oxygen
+# Its deep atmosphere is hotter than the 2500 K up to which the networks are validated
+planet:
+  mass: 1.47 Mjup
+  radius: 1.965 Rjup
+  distance: 0.0234 AU
+
+star:
+  incident_angle: 45 deg
+  spectrum: wasp12
+
+network: venot-methanol-2020
+photochemistry: venot-methanol-2020-photo
+
+# C/O = 10**(8.81 - 8.73) = 1.2, compared to 0.46 for the solar values
+thermochemistry:
+  format: ace
+  elements: [H, He, C, N, O]
+  abundances: [12.0, 10.925, 8.81, 7.86, 8.73]
+
+# Made by make_profiles.py
+atmosphere:
+  tp_profile:
+    format: from-file
+    filename: wasp12b.csv
+    pressure_column: 0
+    temperature_column: 1
+    comments: "#"
+    pressure_unit: bar
+    temperature_unit: K
+
+  kzz:
+    format: from-file
+    filename: wasp12b.csv
+    pressure_column: 0
+    kzz_column: 2
+    comments: "#"
+    pressure_unit: bar
+    kzz_unit: cm2/s
+
+solver:
+  method: rosenbrock
+  t_span: [0.0, 1e10]
+  enable_diffusion: true
+  rtol: 0.5
+  atol: 1e-15
+  dn_crit: 1e-3
+  dndt_crit: 1e-6
+  max_solve_time: 30 minute

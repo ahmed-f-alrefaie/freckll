@@ -17,10 +17,10 @@ This will show you the available options and their descriptions. The most import
 
 ## Running your first input file
 
-Lets run a reduced chemical scheme. First we can find some inputs under the `examples/input` directory. Lets first `cd` into the directory:
+Lets run a reduced chemical scheme. First we can find some inputs under the `examples/inputs` directory. Lets first `cd` into the directory:
 
 ```bash
-$ cd examples/input
+$ cd examples/inputs
 ```
 
 Now we will run a reduced chemical scheme. Lets run `hd209458_reduced.yml`, we will store the results in `hd209458_reduced.h5`. The command is:

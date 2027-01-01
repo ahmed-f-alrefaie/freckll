@@ -46,3 +46,18 @@ def test_sulfur_equilibrium(sulfur_network):
 
     with pytest.raises(ValueError, match="abundance for S"):
         ace_equil_chemistry_loader(**setup)
+
+
+def test_equilibrium_ignores_unused_elements():
+    """An abundance for an element that the network does not have changes nothing."""
+    pytest.importorskip("acepython")
+    species = default_network_loader("venot-methanol-2020-reduced").species
+    setup = {"species": species, "temperature": [1000] * u.K, "pressure": [1] * u.bar}
+
+    expected = ace_equil_chemistry_loader(
+        **setup, elements=("H", "He", "C", "N", "O"), abundances=(12, 10.93, 8.39, 7.86, 8.73)
+    )
+    vmr = ace_equil_chemistry_loader(
+        **setup, elements=("H", "He", "C", "N", "O", "S"), abundances=(12, 10.93, 8.39, 7.86, 8.73, 7.14)
+    )
+    np.testing.assert_array_equal(vmr, expected)

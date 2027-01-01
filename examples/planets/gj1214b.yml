@@ -1,0 +1,53 @@
+# GJ 1214 b: a cool sub-Neptune with a metal-rich atmosphere
+planet:
+  mass: 0.02646 Mjup
+  radius: 0.24382 Rjup
+  distance: 0.01505 AU
+
+star:
+  incident_angle: 45 deg
+  # There is no built-in spectrum of this star, so scale that of a similar one
+  spectrum:
+    format: rescale
+    from_star: gj436
+    temperature: 3101 K
+    radius: 0.2162 Rsun
+
+network: veillet-2024
+photochemistry: veillet-2024-photo
+
+# 100 times solar. This network has sulfur atoms but no reactions for them, so keep S low
+thermochemistry:
+  format: ace
+  elements: [H, He, C, N, O, S]
+  abundances: [12.0, 10.925, 10.39, 9.86, 10.73, 3.21]
+
+# Made by make_profiles.py
+atmosphere:
+  tp_profile:
+    format: from-file
+    filename: gj1214b.csv
+    pressure_column: 0
+    temperature_column: 1
+    comments: "#"
+    pressure_unit: bar
+    temperature_unit: K
+
+  kzz:
+    format: from-file
+    filename: gj1214b.csv
+    pressure_column: 0
+    kzz_column: 2
+    comments: "#"
+    pressure_unit: bar
+    kzz_unit: cm2/s
+
+solver:
+  method: rosenbrock
+  t_span: [0.0, 1e10]
+  enable_diffusion: true
+  rtol: 0.5
+  atol: 1e-15
+  dn_crit: 1e-3
+  dndt_crit: 1e-6
+  max_solve_time: 30 minute

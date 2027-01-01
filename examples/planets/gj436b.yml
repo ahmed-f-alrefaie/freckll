@@ -1,0 +1,48 @@
+# GJ 436 b: a warm Neptune, where mixing and photochemistry compete with slow reactions
+planet:
+  mass: 0.07 Mjup
+  radius: 0.372 Rjup
+  distance: 0.0291 AU
+
+star:
+  incident_angle: 45 deg
+  spectrum: gj436
+
+network: veillet-2024
+photochemistry: veillet-2024-photo
+
+# 10 times solar. This network has sulfur atoms but no reactions for them, so keep S low
+thermochemistry:
+  format: ace
+  elements: [H, He, C, N, O, S]
+  abundances: [12.0, 10.925, 9.39, 8.86, 9.73, 3.21]
+
+# Made by make_profiles.py
+atmosphere:
+  tp_profile:
+    format: from-file
+    filename: gj436b.csv
+    pressure_column: 0
+    temperature_column: 1
+    comments: "#"
+    pressure_unit: bar
+    temperature_unit: K
+
+  kzz:
+    format: from-file
+    filename: gj436b.csv
+    pressure_column: 0
+    kzz_column: 2
+    comments: "#"
+    pressure_unit: bar
+    kzz_unit: cm2/s
+
+solver:
+  method: rosenbrock
+  t_span: [0.0, 1e10]
+  enable_diffusion: true
+  rtol: 0.5
+  atol: 1e-15
+  dn_crit: 1e-3
+  dndt_crit: 1e-6
+  max_solve_time: 30 minute
