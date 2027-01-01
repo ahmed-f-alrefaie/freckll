@@ -207,6 +207,12 @@ class PhotoChemistry:
 
         self.cross_section_indices = np.array([self.species_index[c] for c in self.cross_sections], dtype=np.int64)
 
+        # One column per reaction. Subclasses that compute their own rate are called instead
+        weights = [c.rate_weights() for c in self.working_reaction_calls]
+        self.custom_rate = [w is None for w in weights]
+        no_weight = np.zeros(self.spectra.wavelength.size)
+        self.rate_weights = np.array([no_weight if w is None else w for w in weights]).T
+
     def set_spectra(
         self, spectra: StarSpectra, distance: u.Quantity, incident_angle: u.Quantity = 45 * u.deg, albedo: float = 0.0
     ) -> None:
@@ -254,7 +260,7 @@ class PhotoChemistry:
             A list of reactions.
 
         """
-        from ..reactions.photo import optical_depth, radiative_transfer
+        from ..reactions.photo import PHOTON_FLUX, optical_depth, radiative_transfer
 
         if self.incident_flux is None:
             return []
@@ -263,9 +269,16 @@ class PhotoChemistry:
 
         flux = radiative_transfer(self.incident_flux, tau, self.incident_angle, self.albedo)
 
+        photon_flux = flux.to(PHOTON_FLUX, equivalencies=u.spectral_density(self.spectra.wavelength)).value
+        rates = (photon_flux @ self.rate_weights).T
+        density = number_density.to(u.cm**-3).value
+
         reactions = []
 
-        for reaction_call in self.working_reaction_calls:
-            reactions.extend(reaction_call(flux, number_density))
+        for reaction_call, rate, custom_rate in zip(self.working_reaction_calls, rates, self.custom_rate):
+            if custom_rate:
+                reactions.extend(reaction_call(flux, number_density))
+            else:
+                reactions.append(reaction_call.build_reaction(rate, density))
 
         return reactions

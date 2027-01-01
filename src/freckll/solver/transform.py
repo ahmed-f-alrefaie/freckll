@@ -55,6 +55,10 @@ class UnityTransform(Transform):
         """Second derivative of the transform function."""
         return np.zeros_like(y)
 
+    def transform_jacobian(self, jacobian: sparse.spmatrix, y: FreckllArray, f: FreckllArray) -> sparse.spmatrix:
+        """Transform the Jacobian matrix."""
+        return jacobian
+
 
 class LogTransform(Transform):
     def transform(self, y: FreckllArray) -> FreckllArray:

@@ -9,8 +9,9 @@ from scipy.sparse import spmatrix
 
 from ..log import Loggable
 from ..network import ChemicalNetwork, PhotoChemistry
+from ..ode import Stoichiometry
 from ..reactions.data import Reaction
-from ..species import SpeciesDict, SpeciesFormula
+from ..species import SpeciesFormula
 from ..types import FreckllArray
 from .transform import Log10Transform, LogitTransform, LogTransform, Transform, UnityTransform
 
@@ -132,8 +133,9 @@ class AtmosphereState(NamedTuple):
 
     dvmr_dt: FreckllArray
     """Rate of change from reactions and vertical transport, without dilution."""
-    species: list[SpeciesFormula]
-    loss: SpeciesDict[list[Reaction]]
+    stoichiometry: Stoichiometry
+    rates: FreckllArray
+    """Density rate of each reaction."""
     number_density: u.Quantity
     vertical_args: dict
 
@@ -149,6 +151,7 @@ def evaluate_atmosphere(
     planet_mass: u.Quantity,
     masses: u.Quantity,
     network: ChemicalNetwork,
+    get_stoichiometry: Callable[[list[Reaction]], Stoichiometry],
     photochemistry: Optional[PhotoChemistry] = None,
     enable_diffusion: bool = True,
     enable_settling: bool = True,
@@ -158,8 +161,6 @@ def evaluate_atmosphere(
     from ..diffusion import molecular_diffusion_fuller
     from ..distill import ksum
     from ..kinetics import alpha_term, solve_altitude_profile
-    from ..network import map_production_loss
-    from ..ode import construct_reaction_terms
 
     density = density.to(u.cm**-3)
     mu = ksum(masses[:, None].value * vmr, k=4) << masses.unit
@@ -188,13 +189,13 @@ def evaluate_atmosphere(
     reactions = network.compute_reactions(vmr, with_production_loss=False)
     if photochemistry is not None:
         reactions = reactions + photochemistry.compute_reactions(number_density, altitude)
-    products, loss = map_production_loss(reactions)
-    reaction_term = construct_reaction_terms(products, loss, network.species, density.size, k=4)
+    stoichiometry = get_stoichiometry(reactions)
+    rates = np.array([r.dens_krate for r in reactions])
 
     return AtmosphereState(
-        dvmr_dt=reaction_term / density.value + compute_dndt_vertical(**vertical_args),
-        species=network.species,
-        loss=loss,
+        dvmr_dt=stoichiometry.reaction_terms(rates) / density.value + compute_dndt_vertical(**vertical_args),
+        stoichiometry=stoichiometry,
+        rates=rates,
         number_density=number_density,
         vertical_args=vertical_args,
     )
@@ -214,6 +215,19 @@ def remember_last(function: Callable[[FreckllArray], AtmosphereState]) -> Callab
             # Solvers may reuse the memory of their arrays
             last_input = array.copy()
         return last_result
+
+    return wrapper
+
+
+def remember_stoichiometry(num_species: int) -> Callable[[list[Reaction]], Stoichiometry]:
+    """Return the previous stoichiometry for as long as the reactions stay the same."""
+    last = None
+
+    def wrapper(reactions: list[Reaction]) -> Stoichiometry:
+        nonlocal last
+        if last is None or not last.matches(reactions):
+            last = Stoichiometry(reactions, num_species)
+        return last
 
     return wrapper
 
@@ -246,7 +260,6 @@ def jac(
     from ..chegp import compute_jacobian_sparse
     from ..ode import (
         construct_dilution_jacobian_sparse,
-        construct_jacobian_reaction_terms_sparse,
         convert_fm_to_y,
         convert_y_to_fm,
         dilution_term,
@@ -258,7 +271,7 @@ def jac(
     f = state.dvmr_dt
 
     vert_mat = compute_jacobian_sparse(**state.vertical_args)
-    react_mat = construct_jacobian_reaction_terms_sparse(state.loss, state.species, state.number_density.value)
+    react_mat = state.stoichiometry.jacobian(state.rates, state.number_density.value)
     total_mat = vert_mat + react_mat + construct_dilution_jacobian_sparse(react_mat, f, vmr)
 
     return transform.transform_jacobian(total_mat, y, convert_fm_to_y(f + dilution_term(f, vmr)))
@@ -403,6 +416,7 @@ class Solver(Loggable):
                 planet_mass=self.planet_mass,
                 masses=self.network.masses,
                 network=self.network,
+                get_stoichiometry=remember_stoichiometry(len(self.network.species)),
                 photochemistry=self.photochemistry,
                 enable_diffusion=enable_diffusion,
                 enable_settling=enable_settling,

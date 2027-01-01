@@ -1,10 +1,12 @@
 """Module to construct the ODE system for the Freckll model."""
 
+from collections import Counter
+
 import numpy as np
 from astropy import units as u
 from scipy import sparse
 
-from .distill import ksum
+from .distill import compensated_product, ksum
 from .reactions.data import Reaction
 from .species import SpeciesDict, SpeciesFormula
 from .types import FreckllArray, FreckllArrayInt
@@ -337,6 +339,80 @@ def construct_dilution_jacobian_sparse(
     d_expansion = sparse.diags(1 / total) @ (layer_sum @ reaction_jacobian - sparse.diags(expansion) @ layer_sum)
 
     return -(sparse.diags(layer_sum.T @ expansion) + sparse.diags(y) @ layer_sum.T @ d_expansion).tocsc()
+
+
+class Stoichiometry:
+    """Which species each reaction creates and destroys, as arrays.
+
+    Sums over reactions are the slowest part of the chemistry one reaction at a time. They only
+    depend on the reactants and products, so the indices are worked out once and reused.
+    """
+
+    def __init__(self, reactions: list[Reaction], num_species: int) -> None:
+        """Initialize from the reactants and products of the reactions."""
+        self.num_species = num_species
+        # Keep the index arrays, so `matches` can compare identities
+        self.indices = [(r.reactants_indices, r.product_indices) for r in reactions]
+
+        # Net number of each species per reaction, and the same for each derivative by a reactant
+        species_terms = []
+        jacobian_terms = []
+        for reaction, (reactants, products) in enumerate(self.indices):
+            reactants = [int(i) for i in reactants]
+            change = Counter(int(i) for i in products)
+            change.subtract(reactants)
+            for species, net in change.items():
+                if net == 0:
+                    continue
+                species_terms.append((species, reaction, net))
+                for reactant, order in Counter(reactants).items():
+                    jacobian_terms.append((reactant * num_species + species, reaction, net * order))
+
+        self.species_terms = np.array(species_terms, dtype=np.int64).T
+        elements, reaction, factor = np.array(jacobian_terms, dtype=np.int64).T
+        # Sorted by column and then row, as needed by the sparse matrix
+        elements, position = np.unique(elements, return_inverse=True)
+        self.jacobian_terms = (position, reaction, factor)
+        self.jacobian_columns, self.jacobian_rows = np.divmod(elements, num_species)
+
+    def matches(self, reactions: list[Reaction]) -> bool:
+        """Whether the reactions are the same ones, only with new rates."""
+        return len(reactions) == len(self.indices) and all(
+            r.reactants_indices is reactants and r.product_indices is products
+            for r, (reactants, products) in zip(reactions, self.indices)
+        )
+
+    def reaction_terms(self, rates: FreckllArray) -> FreckllArray:
+        """Production minus loss of each species.
+
+        Args:
+            rates: The density rate of each reaction in each layer.
+
+        """
+        return compensated_product(*self.species_terms, rates, self.num_species)
+
+    def jacobian(self, rates: FreckllArray, number_density: FreckllArray) -> sparse.csc_matrix:
+        """Derivative of the reaction terms by the number density of each species.
+
+        Args:
+            rates: The density rate of each reaction in each layer.
+            number_density: The number density of the species.
+
+        """
+        num_layers = rates.shape[1]
+        num_elements = self.jacobian_rows.size
+        values = compensated_product(*self.jacobian_terms, rates, num_elements)
+        values /= number_density[self.jacobian_columns]
+
+        # One block per layer, from the last layer to the first as in `compute_index`
+        offset = np.arange(num_layers)[:, None]
+        rows = self.jacobian_rows + offset * self.num_species
+        per_column = np.bincount(self.jacobian_columns, minlength=self.num_species)
+        column_start = np.concatenate(([0], np.cumsum(np.tile(per_column, num_layers))))
+
+        return sparse.csc_matrix(
+            (values[:, ::-1].T.ravel(), rows.ravel(), column_start), shape=(number_density.size, number_density.size)
+        )
 
 
 def construct_vertical_jacobian(
