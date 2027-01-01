@@ -13,6 +13,7 @@ from ..ode import Stoichiometry
 from ..reactions.data import Reaction
 from ..species import SpeciesFormula
 from ..types import FreckllArray
+from .linear import ConservedSums
 from .transform import Log10Transform, LogitTransform, LogTransform, Transform, UnityTransform
 
 
@@ -133,6 +134,8 @@ class AtmosphereState(NamedTuple):
 
     dvmr_dt: FreckllArray
     """Rate of change from reactions and vertical transport, without dilution."""
+    transport: FreckllArray
+    """Rate of change from vertical transport alone."""
     stoichiometry: Stoichiometry
     rates: FreckllArray
     """Density rate of each reaction."""
@@ -192,8 +195,11 @@ def evaluate_atmosphere(
     stoichiometry = get_stoichiometry(reactions)
     rates = np.array([r.dens_krate for r in reactions])
 
+    transport = compute_dndt_vertical(**vertical_args)
+
     return AtmosphereState(
-        dvmr_dt=stoichiometry.reaction_terms(rates) / density.value + compute_dndt_vertical(**vertical_args),
+        dvmr_dt=stoichiometry.reaction_terms(rates) / density.value + transport,
+        transport=transport,
         stoichiometry=stoichiometry,
         rates=rates,
         number_density=number_density,
@@ -258,6 +264,57 @@ def dilution_rate(
     vmr = convert_y_to_fm(y, *vmr_shape)
     rate = np.sum(evaluate(vmr).dvmr_dt, axis=0) / np.sum(vmr, axis=0)
     return convert_fm_to_y(np.broadcast_to(rate, vmr_shape))
+
+
+def transport_rate(
+    y: FreckllArray, evaluate: Callable[[FreckllArray], AtmosphereState], vmr_shape: tuple[int, int]
+) -> FreckllArray:
+    """Calculate the rate of change of the VMR by vertical transport alone."""
+    from ..ode import convert_fm_to_y, convert_y_to_fm
+
+    return convert_fm_to_y(evaluate(convert_y_to_fm(y, *vmr_shape)).transport)
+
+
+def conserved_sums(
+    y: FreckllArray,
+    evaluate: Callable[[FreckllArray], AtmosphereState],
+    vmr_shape: tuple[int, int],
+    species: list[SpeciesFormula],
+) -> Optional[ConservedSums]:
+    """Calculate the sums over species that reactions and dilution do not change.
+
+    Dilution changes the atoms of all elements by the same factor, so these are the atoms of each
+    element relative to those of the most abundant one.
+
+    Args:
+        y: The VMR.
+        evaluate: The function that evaluates the atmosphere.
+        vmr_shape: The number of species and layers.
+        species: The species.
+
+    Returns:
+        The sums, or None if the reactions do not conserve at least two elements.
+    """
+    from ..chegp import compute_jacobian_sparse
+    from ..ode import convert_y_to_fm
+
+    vmr = convert_y_to_fm(y, *vmr_shape)
+    state = evaluate(vmr)
+    elements = sorted({element for s in species for element in s.composition_dict})
+    atoms = np.array([[s.composition_dict.get(element, (0,))[0] for s in species] for element in elements])
+    atoms = atoms[state.stoichiometry.conserves(atoms) & np.any(atoms @ vmr > 0, axis=1)]
+    if len(atoms) < 2:
+        return None
+    total = atoms @ vmr
+    reference = np.argmax(total.sum(axis=1))
+    others = np.arange(len(atoms)) != reference
+
+    # Layers are in reverse order in y
+    ratio = (total[others] / total[reference]).T[::-1]
+    return ConservedSums(
+        weights=atoms[others] - ratio[:, :, None] * atoms[reference],
+        transport=compute_jacobian_sparse(**state.vertical_args).diagonal().reshape(vmr_shape[::-1]),
+    )
 
 
 def jac(
@@ -449,6 +506,10 @@ class Solver(Loggable):
         if not self.jacobian_has_dilution_rate and isinstance(transform, UnityTransform):
             jacobian = partial(jacobian, has_dilution_rate=False)
             solver_kwargs["dilution_rate"] = partial(dilution_rate, evaluate=evaluate, vmr_shape=vmr.shape)
+            solver_kwargs["transport"] = partial(transport_rate, evaluate=evaluate, vmr_shape=vmr.shape)
+            solver_kwargs["conserved_sums"] = partial(
+                conserved_sums, evaluate=evaluate, vmr_shape=vmr.shape, species=self.network.species
+            )
 
         num_species = vmr.shape[0]
         solver_output = self._run_solver(

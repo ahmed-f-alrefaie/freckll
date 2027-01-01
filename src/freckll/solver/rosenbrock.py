@@ -9,7 +9,7 @@ from scipy.sparse import spmatrix
 
 from ..kinetics import AltitudeSolveError
 from ..types import FreckllArray
-from .linear import StepMatrix
+from .linear import ConservedSums, StepMatrix
 from .solver import DyCallable, JacCallable, Solver, SolverOutput, convergence_test, output_step
 from .transform import Transform, UnityTransform
 
@@ -36,6 +36,8 @@ def step_second_order_rosenbrock(
     h: float,
     num_species: int,
     dilution_rate: Optional[Callable[[FreckllArray], FreckllArray]] = None,
+    conserved: Optional[ConservedSums] = None,
+    transport: Optional[Callable[[FreckllArray], FreckllArray]] = None,
 ) -> Optional[tuple[FreckllArray, FreckllArray]]:
     """Single step of the second-order Rosenbrock method.
 
@@ -50,6 +52,8 @@ def step_second_order_rosenbrock(
         h: The timestep.
         num_species: The number of species in each layer.
         dilution_rate: The rate at which each element of y is diluted, if jac_y takes it as zero.
+        conserved: The sums over species that reactions do not change at y.
+        transport: The rate of change of y by transport alone.
 
     Returns:
         The new solution and its error, or None if the step failed.
@@ -59,12 +63,12 @@ def step_second_order_rosenbrock(
     # Supress RuntimeWarning
     with np.errstate(all="ignore"):
         try:
-            matrix = StepMatrix(jac_y, gamma * h, num_species, y)
+            matrix = StepMatrix(jac_y, gamma * h, num_species, y, conserved)
         except RuntimeError:  # Singular matrix
             return None
 
-        def solve(rhs: FreckllArray) -> FreckllArray:
-            x = matrix.solve(rhs)
+        def solve(rhs: FreckllArray, without: Optional[FreckllArray] = None) -> FreckllArray:
+            x = matrix.solve(rhs, without)
             if dilution_rate is not None:
                 # Dilution keeps the sum of each layer, but rounding errors in it add up in long steps
                 layers = y.reshape(-1, num_species)
@@ -72,7 +76,7 @@ def step_second_order_rosenbrock(
                 x = x - y * np.repeat(growth, num_species)
             return x
 
-        k1 = solve(f_y)
+        k1 = solve(f_y, None if transport is None else transport(y))
 
         y_stage = y + h * k1
         new_f = f(t, y_stage) - 2 * k1
@@ -83,7 +87,7 @@ def step_second_order_rosenbrock(
         if np.any(np.isnan(new_f)):
             return None
 
-        k2 = solve(new_f)
+        k2 = solve(new_f, None if transport is None else transport(y_stage) - 2 * k1)
 
         y_new = y + (1.5 * k1 + 0.5 * k2) * h
 
@@ -158,6 +162,8 @@ class Rosenbrock(Solver):
         maxiter: Optional[int] = 1000,
         max_solve_time: Optional[u.Quantity] = None,
         dilution_rate: Optional[Callable[[FreckllArray], FreckllArray]] = None,
+        conserved_sums: Optional[Callable[[FreckllArray], ConservedSums]] = None,
+        transport: Optional[Callable[[FreckllArray], FreckllArray]] = None,
         **kwargs,
     ) -> SolverOutput:
         """Solve the ODE using the Rosenbrock method.
@@ -183,6 +189,8 @@ class Rosenbrock(Solver):
             maxiter: The maximum number of iterations.
             max_solve_time: The maximum time to spend solving the ODE.
             dilution_rate: The rate at which each element of y is diluted, if jac takes it as zero.
+            transport: The rate of change of y by transport alone. Needed for conserved_sums.
+            conserved_sums: The sums over species that reactions do not change, for each y.
         """
         if atol < 1e-20:
             self.warning("atol of %4.2E is below what double precision can follow, the solver may stall", atol)
@@ -208,6 +216,7 @@ class Rosenbrock(Solver):
         # Known once y is accepted, and still valid if the step from it is rejected
         f_y = None
         jac_y = None
+        conserved = None
 
         if max_solve_time is not None:
             max_solve_time = max_solve_time.to(u.s).value
@@ -246,8 +255,12 @@ class Rosenbrock(Solver):
                 if jac_y is None:
                     jac_y = jac(t, y_transform)
                     jac_eval += 1
+                    if conserved_sums is not None:
+                        conserved = conserved_sums(y)
                 f_eval += 1
-                result = step_second_order_rosenbrock(f, f_y, jac_y, y_transform, t, h, num_species, dilution_rate)
+                result = step_second_order_rosenbrock(
+                    f, f_y, jac_y, y_transform, t, h, num_species, dilution_rate, conserved, transport
+                )
                 if result is not None:
                     y_new, y_error = result
                     y_new = transform.inverse_transform(y_new)

@@ -5,7 +5,7 @@ import pytest
 from scipy import sparse
 
 from freckll.solver import Rosenbrock
-from freckll.solver.linear import StepMatrix
+from freckll.solver.linear import ConservedSums, StepMatrix
 from freckll.solver.transform import UnityTransform
 
 LAYERS, SPECIES = 5, 4
@@ -97,3 +97,36 @@ def test_singular_step_is_retried():
     )
     assert result["success"]
     np.testing.assert_allclose(result["y"][-1], np.e, rtol=1e-3)
+
+
+def test_fast_reactions_conserve_atoms():
+    """Rounding errors of fast reactions exceed the other terms, but must not change the number of atoms."""
+    rng = np.random.default_rng(4)
+    atoms = np.array([[2.0, 1.0, 1.0, 0.0], [0.0, 0.0, 1.0, 1.0]])
+    y = np.tile([0.5, 0.3, 0.1, 0.1], (LAYERS, 1))
+    # Each reaction changes the species along a direction that keeps both elements
+    change = np.array([[-1.0, 2.0, 0.0, 0.0], [0.0, 1.0, -1.0, 1.0]])
+    assert not np.any(atoms @ change.T)
+
+    blocks = []
+    for _ in range(LAYERS):
+        reactions = change.T @ (rng.uniform(0.1, 1, (2, 2)) * 1e12 @ -change)
+        # Dilution keeps the sum at zero
+        blocks.append(reactions - np.outer(y[0], reactions.sum(axis=0)))
+    mixing = sparse.diags([np.ones(SIZE - SPECIES)] * 2, [-SPECIES, SPECIES])
+    exchange = -np.asarray(mixing.sum(axis=1)).ravel()
+    jacobian = (sparse.block_diag(blocks) + mixing + sparse.diags(exchange)).tocsc()
+
+    ratio = (atoms[1] @ y[0]) / (atoms[0] @ y[0])
+    weights = np.tile(atoms[1] - ratio * atoms[0], (LAYERS, 1, 1))
+    conserved = ConservedSums(weights, exchange.reshape(y.shape))
+    rhs = rng.normal(size=y.shape)
+    rhs -= y * rhs.sum(axis=1, keepdims=True)
+
+    matrix = StepMatrix(jacobian, 1e6, SPECIES, y.ravel(), conserved)
+    x = matrix.solve(rhs.ravel()).reshape(y.shape)
+
+    assert matrix.superlu is None
+    # Mixing only moves atoms between layers
+    np.testing.assert_allclose(np.sum(x @ weights[0, 0]), np.sum(rhs @ weights[0, 0]), rtol=1e-6)
+    np.testing.assert_allclose(x.sum(axis=1), 0.0, atol=1e-12)
