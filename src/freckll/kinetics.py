@@ -77,64 +77,46 @@ def solve_altitude_profile(
     Solves the hydrostatic equilibrium equation to compute the altitude corresponding to the given pressure levels.
 
     $$
-    \frac{dz}{dP} = -\frac{1}{\rho g}
+    \frac{dz}{d\ln P} = -\frac{k_B T}{\mu g(z)}, \quad g(z) = \frac{GM}{(R + z)^2}
     $$
 
+    Gravity only depends on altitude, so this can be integrated directly:
+
+    $$
+    \frac{1}{R} - \frac{1}{R + z} = \int_{P}^{P_0} \frac{k_B T}{\mu G M} d\ln P
+    $$
+
+    The right hand side uses the trapezoidal rule, which is exact if $T / \mu$ is linear in $\ln P$ between levels.
 
     Args:
         temperature: Temperature profile as a function of pressure.
         mu: Mean molecular weight profile as a function of pressure.
         pressures: Pressure levels.
         planet_mass: Mass of the planet.
-        planet_radius: Radius of the planet.
+        planet_radius: Radius of the planet, at the highest pressure.
 
     Returns:
         Altitude profile corresponding to the given pressure
+
+    Raises:
+        AltitudeSolveError: If the atmosphere is not bound to the planet.
     """
-    from astropy import constants as const
-    from scipy.integrate import solve_ivp
-    from scipy.interpolate import interp1d
+    radius = planet_radius.to(u.m).value
 
-    G = const.G.value
+    # Integrate upwards from the highest pressure
+    order = np.argsort(pressures.value)[::-1]
+    log_pressure = np.log(pressures.value[order])
+    integrand = (const.k_B * temperature / (mu * const.G * planet_mass)).to(1 / u.m).value[order]
+    layers = 0.5 * (integrand[1:] + integrand[:-1]) * -np.diff(log_pressure)
 
-    density = (air_density(temperature, pressures) * mu).to(u.kg / u.m**3).value
-
-    planet_mass = planet_mass.to(u.kg).value
-    planet_radius = planet_radius.to(u.m).value
-    pressures = pressures.to(u.Pa).value
-    # Ensure pressure is in decreasing order for interpolation
-    sort_idx = np.argsort(pressures)[::-1]
-    pressures_sorted = pressures[sort_idx]
-    density_sorted = density[sort_idx]
-
-    # Create interpolators for T(P) and mu(P)
-    rho_interp = interp1d(pressures_sorted, density_sorted, kind="linear", copy=False, fill_value="extrapolate")
-
-    # Define the ODE function dz/dP
-    def dzdP(P, z):
-        rho = rho_interp(P)
-
-        g = G * planet_mass / (planet_radius + z) ** 2
-        return -1.0 / (rho * g)
-
-    P_surface = pressures_sorted[0]
-
-    # Integrate from P_surface down to the minimum pressure in the data
-    P_min = pressures_sorted.min()
-    P_span = (P_surface, P_min)
-    initial_z = [0.0]  # Starting altitude at surface
-
-    # Solve the ODE
-    sol = solve_ivp(dzdP, P_span, initial_z, dense_output=True)
-    if sol.success is False:
+    # R / (R + z)
+    ratio = 1 - radius * np.concatenate(([0.0], np.cumsum(layers)))
+    if not np.all(ratio > 0):
         raise AltitudeSolveError
-    # Generate altitude at the original pressure points (interpolate if necessary)
-    # Reverse pressures to increasing order for interpolation
-    P_eval = np.sort(pressures)
-    z_eval = sol.sol(P_eval)[0]
 
-    # Ensure altitudes are in the same order as input pressures
-    return z_eval[np.argsort(sort_idx)][::-1] << u.m
+    altitude = np.empty_like(ratio)
+    altitude[order] = radius * (1 / ratio - 1)
+    return altitude << u.m
 
 
 def deltaz_terms(
