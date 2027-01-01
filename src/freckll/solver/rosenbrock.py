@@ -9,6 +9,7 @@ from scipy.sparse import spmatrix
 
 from ..kinetics import AltitudeSolveError
 from ..types import FreckllArray
+from .linear import StepMatrix
 from .solver import DyCallable, JacCallable, Solver, SolverOutput, convergence_test, output_step
 from .transform import Transform, UnityTransform
 
@@ -54,24 +55,16 @@ def step_second_order_rosenbrock(
         The new solution and its error, or None if the step failed.
 
     """
-    from scipy import sparse
-    from scipy.sparse import linalg as spla
-
-    eye = sparse.eye(len(y), format="csc")
     gamma = 1 + 1 / math.sqrt(2)
-    lhs = eye - gamma * h * jac_y
     # Supress RuntimeWarning
     with np.errstate(all="ignore"):
         try:
-            # Layers only couple to their neighbours, so the natural order has the least fill-in
-            lu = spla.splu(lhs, permc_spec="NATURAL")
+            matrix = StepMatrix(jac_y, gamma * h, num_species, y)
         except RuntimeError:  # Singular matrix
             return None
 
         def solve(rhs: FreckllArray) -> FreckllArray:
-            # Refine once, as rounding errors in large steps otherwise cause needless rejections
-            x = lu.solve(rhs)
-            x = x + lu.solve(rhs - lhs @ x)
+            x = matrix.solve(rhs)
             if dilution_rate is not None:
                 # Dilution keeps the sum of each layer, but rounding errors in it add up in long steps
                 layers = y.reshape(-1, num_species)
