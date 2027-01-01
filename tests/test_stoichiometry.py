@@ -125,3 +125,12 @@ def test_new_reaction_type_only_needs_a_rate_function(reaction_class, factor):
     expected = np.zeros_like(vmr)
     expected[0], expected[1] = -rate, 2 * rate
     np.testing.assert_allclose(state.dvmr_dt, expected, rtol=1e-12)
+
+
+def test_conserves_finds_unbalanced_elements():
+    """An element that any reaction creates or destroys cannot be used as a conserved sum."""
+    atoms = np.array([[s.composition_dict.get(e, (0,))[0] for s in SPECIES] for e in ("H", "O", "He")])
+    assert Stoichiometry(_reactions(), len(SPECIES)).conserves(atoms).all()
+
+    unbalanced = [*_reactions(), _reaction(["OH"], ["H"])]
+    np.testing.assert_array_equal(Stoichiometry(unbalanced, len(SPECIES)).conserves(atoms), [True, False, True])

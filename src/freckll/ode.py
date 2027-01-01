@@ -382,6 +382,16 @@ class Stoichiometry:
             for r, (reactants, products) in zip(reactions, self.indices)
         )
 
+    def conserves(self, atoms: FreckllArray) -> np.ndarray:
+        """Whether all reactions balance each element.
+
+        Args:
+            atoms: The number of atoms of each element in each species.
+
+        """
+        species, reaction, net = self.species_terms
+        return np.array([not np.any(np.bincount(reaction, net * element[species])) for element in atoms])
+
     def reaction_terms(self, rates: FreckllArray) -> FreckllArray:
         """Production minus loss of each species.
 
