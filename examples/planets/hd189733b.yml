@@ -1,0 +1,48 @@
+# HD 189733 b: a hot Jupiter around an active star, with sulfur chemistry
+planet:
+  mass: 1.13 Mjup
+  radius: 1.13 Rjup
+  distance: 0.03126 AU
+
+star:
+  incident_angle: 45 deg
+  spectrum: hd189733
+
+network: veillet-2026
+photochemistry: veillet-2026-photo
+
+# Solar composition
+thermochemistry:
+  format: ace
+  elements: [H, He, C, N, O, S]
+  abundances: [12.0, 10.925, 8.39, 7.86, 8.73, 7.14]
+
+# Made by make_profiles.py
+atmosphere:
+  tp_profile:
+    format: from-file
+    filename: hd189733b.csv
+    pressure_column: 0
+    temperature_column: 1
+    comments: "#"
+    pressure_unit: bar
+    temperature_unit: K
+
+  kzz:
+    format: from-file
+    filename: hd189733b.csv
+    pressure_column: 0
+    kzz_column: 2
+    comments: "#"
+    pressure_unit: bar
+    kzz_unit: cm2/s
+
+solver:
+  method: rosenbrock
+  t_span: [0.0, 1e10]
+  enable_diffusion: true
+  rtol: 0.5
+  atol: 1e-15
+  dn_crit: 1e-3
+  dndt_crit: 1e-6
+  max_solve_time: 30 minute

@@ -38,7 +38,7 @@ def generic_csv_loader(
     column_units: list[u.Unit | None],
     skiprows: t.Optional[int] = 0,
     delimiter: t.Optional[str] = None,
-    comments: t.Optional[str] = None,
+    comments: t.Optional[str] = "#",
 ) -> tuple[u.Quantity | npt.NDArray[np.floating], ...]:
     """Load a csv file
 
@@ -93,7 +93,7 @@ def tp_profile_loader(
     pressure_unit: u.Unit,
     skiprows: t.Optional[int] = 0,
     delimiter: t.Optional[str] = None,
-    comments: t.Optional[str] = None,
+    comments: t.Optional[str] = "#",
     start: t.Literal["top", "bottom"] = "bottom",
 ) -> tuple[u.Quantity, u.Quantity]:
     """Load a temperature-pressure profile from a csv file.
@@ -136,7 +136,7 @@ def kzz_profile_loader(
     pressure_unit: u.Unit,
     skiprows: t.Optional[int] = 0,
     delimiter: t.Optional[str] = None,
-    comments: t.Optional[str] = None,
+    comments: t.Optional[str] = "#",
     start: t.Literal["top", "bottom"] = "bottom",
 ) -> tuple[u.Quantity, u.Quantity]:
     """Load a kzz profile from a csv file.
@@ -180,7 +180,7 @@ def star_spectra_loader(
     reference_distance: u.Quantity,
     skiprows: t.Optional[int] = 0,
     delimiter: t.Optional[str] = None,
-    comments: t.Optional[str] = None,
+    comments: t.Optional[str] = "#",
 ) -> StarSpectra:
     """Load a kzz profile from a csv file.
 
@@ -459,9 +459,12 @@ def ace_equil_chemistry_loader(
 
     from ..ace import equil_chemistry_ace
 
-    missing = {element for s in species for element in s.composition_dict} - set(elements)
+    network_elements = {element for s in species for element in s.composition_dict}
+    missing = network_elements - set(elements)
     if missing:
         raise ValueError(f"The network needs an abundance for {', '.join(sorted(missing))}")  # noqa: TRY003
+    # ACE returns NaN for elements that no species contains
+    elements, abundances = zip(*[(e, a) for e, a in zip(elements, abundances) if e in network_elements])
 
     # Also has all species of veillet-2024
     default_therm_file = importlib.resources.files("freckll.data") / "V25_FRECKLL" / "nasa.therm"

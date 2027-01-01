@@ -7,6 +7,8 @@ import astropy.units as u
 import yaml
 from astropy.io.typing import PathLike
 
+from .loader import Stars
+
 T = t.TypeVar("T")
 
 
@@ -60,6 +62,9 @@ def process_quantity(value: str) -> u.Quantity | str | u.Unit:
     Returns:
         The processed value.
     """
+    # Some versions of astropy read hd189733 as hectodays to the power 189733
+    if value in t.get_args(Stars):
+        return value
 
     try:
         return float(value)

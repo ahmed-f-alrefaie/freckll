@@ -110,3 +110,15 @@ def test_load_default_stellar_spectra(star):
     assert spectra.wavelength.unit == u.nm
     assert spectra.flux.unit == u.photon / (u.cm**2 * u.s * u.nm)
     assert isinstance(spectra, StarSpectra)
+
+
+def test_yaml_keeps_star_names():
+    """Names such as hd189733 are also valid units."""
+    from typing import get_args
+
+    from freckll.io.loader import Stars
+    from freckll.io.yaml import load_yaml
+
+    for star in get_args(Stars):
+        data = load_yaml(f"star: {{spectrum: {star}, other: {{from_star: {star}, temperature: 5000 K}}}}")["star"]
+        assert data == {"spectrum": star, "other": {"from_star": star, "temperature": 5000 * u.K}}

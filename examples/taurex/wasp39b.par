@@ -1,0 +1,55 @@
+# Transmission spectrum of WASP-39 b with sulfur chemistry. Run with:
+#   taurex -i wasp39b.par -o wasp39b_spectrum.h5
+# TauREx only includes molecules with a file in xsec_path. Add SO2 and H2S to see the sulfur.
+
+[Global]
+xsec_path = /path/to/xsec
+cia_path = /path/to/cia
+
+[Chemistry]
+chemistry_type = freckll
+network = veillet-2026
+star_method = from-star
+star_arg = wasp39
+# In cm2/s
+kzz = 1e9
+# Compared to solar, for all elements except H and He
+metallicity = 10
+enable_diffusion = True
+
+[Temperature]
+profile_type = guillot
+T_irr = 1166
+# In m2/kg
+kappa_irr = 1e-3
+kappa_v1 = 4e-4
+kappa_v2 = 4e-4
+alpha = 0.5
+T_int = 200
+
+[Pressure]
+profile_type = simple
+atm_min_pressure = 1e-1
+atm_max_pressure = 1e7
+nlayers = 100
+
+[Planet]
+planet_type = simple
+planet_mass = 0.281
+planet_radius = 1.279
+planet_distance = 0.04828
+
+[Star]
+star_type = blackbody
+temperature = 5485
+radius = 0.939
+
+[Model]
+model_type = transmission
+
+    [[Absorption]]
+
+    [[CIA]]
+    cia_pairs = H2-H2, H2-He
+
+    [[Rayleigh]]
