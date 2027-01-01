@@ -1,7 +1,7 @@
 """Handles solving of ODE."""
 
 from functools import partial
-from typing import Callable, Optional, TypedDict
+from typing import Callable, NamedTuple, Optional, TypedDict
 
 import numpy as np
 from astropy import units as u
@@ -9,7 +9,8 @@ from scipy.sparse import spmatrix
 
 from ..log import Loggable
 from ..network import ChemicalNetwork, PhotoChemistry
-from ..species import SpeciesFormula
+from ..reactions.data import Reaction
+from ..species import SpeciesDict, SpeciesFormula
 from ..types import FreckllArray
 from .transform import Log10Transform, LogitTransform, LogTransform, Transform, UnityTransform
 
@@ -126,183 +127,141 @@ def output_step(t, y, logger: Loggable = None) -> bool:
     )
 
 
-def dndt(
-    t: float,
-    y: FreckllArray,
-    density: Optional[u.Quantity] = None,
-    temperature: Optional[u.Quantity] = None,
-    pressure: Optional[u.Quantity] = None,
-    kzz: Optional[u.Quantity] = None,
-    planet_radius: Optional[u.Quantity] = None,
-    planet_mass: Optional[u.Quantity] = None,
-    masses: Optional[u.Quantity] = None,
-    network: Optional[ChemicalNetwork] = None,
-    photochemistry: Optional[Optional[PhotoChemistry]] = None,
-    vmr_shape: Optional[tuple[int, ...]] = None,
+class AtmosphereState(NamedTuple):
+    """Everything the rate of change and its Jacobian share at one VMR."""
+
+    dvmr_dt: FreckllArray
+    """Rate of change from reactions and vertical transport, without dilution."""
+    species: list[SpeciesFormula]
+    loss: SpeciesDict[list[Reaction]]
+    number_density: u.Quantity
+    vertical_args: dict
+
+
+def evaluate_atmosphere(
+    vmr: FreckllArray,
+    *,
+    density: u.Quantity,
+    temperature: u.Quantity,
+    pressure: u.Quantity,
+    kzz: u.Quantity,
+    planet_radius: u.Quantity,
+    planet_mass: u.Quantity,
+    masses: u.Quantity,
+    network: ChemicalNetwork,
+    photochemistry: Optional[PhotoChemistry] = None,
     enable_diffusion: bool = True,
     enable_settling: bool = True,
-    transform: Transform = UnityTransform,
-) -> FreckllArray:
-    """Calculate the rate of change of the VMR."""
+) -> AtmosphereState:
+    """Evaluate the chemistry and vertical transport for the given VMR."""
     from ..chegp import compute_dndt_vertical
     from ..diffusion import molecular_diffusion_fuller
     from ..distill import ksum
     from ..kinetics import alpha_term, solve_altitude_profile
     from ..network import map_production_loss
-    from ..ode import construct_reaction_terms, convert_fm_to_y, convert_y_to_fm, dilution_term
-
-    y = transform.inverse_transform(y)
-    s = transform.derivative(y)
-
-    vmr = convert_y_to_fm(y, *vmr_shape)
+    from ..ode import construct_reaction_terms
 
     density = density.to(u.cm**-3)
-    masses = masses
-    #
-
     mu = ksum(masses[:, None].value * vmr, k=4) << masses.unit
-
-    altitude = solve_altitude_profile(
-        temperature,
-        mu,
-        pressure,
-        planet_mass,
-        planet_radius,
-    ).to(u.km)
-
+    altitude = solve_altitude_profile(temperature, mu, pressure, planet_mass, planet_radius).to(u.km)
     number_density = density * vmr
 
     mole_diffusion = molecular_diffusion_fuller(network.species, number_density, temperature, pressure) * float(
         enable_diffusion
     )
 
-    alpha = alpha_term(network.species, vmr)
-
-    vert_term = compute_dndt_vertical(
-        vmr,
-        altitude,
-        planet_radius,
-        planet_mass,
-        density,
-        masses,
-        mu,
-        temperature,
-        mole_diffusion,
-        kzz,
-        alpha=alpha,
-        enable_settling=enable_settling,
-    )
+    vertical_args = {
+        "vmr": vmr,
+        "altitude": altitude,
+        "Ro": planet_radius,
+        "planet_mass": planet_mass,
+        "density": density,
+        "masses": masses,
+        "mu": mu,
+        "T": temperature,
+        "diffusion": mole_diffusion,
+        "Kzz": kzz,
+        "alpha": alpha_term(network.species, vmr),
+        "enable_settling": enable_settling,
+    }
 
     reactions = network.compute_reactions(vmr, with_production_loss=False)
     if photochemistry is not None:
         reactions = reactions + photochemistry.compute_reactions(number_density, altitude)
     products, loss = map_production_loss(reactions)
     reaction_term = construct_reaction_terms(products, loss, network.species, density.size, k=4)
-    final = (reaction_term) / density.value + vert_term
-    final += dilution_term(final, vmr)
-    # final[vmr < 0] = 0
-    return convert_fm_to_y(final) * s
+
+    return AtmosphereState(
+        dvmr_dt=reaction_term / density.value + compute_dndt_vertical(**vertical_args),
+        species=network.species,
+        loss=loss,
+        number_density=number_density,
+        vertical_args=vertical_args,
+    )
+
+
+def remember_last(function: Callable[[FreckllArray], AtmosphereState]) -> Callable[[FreckllArray], AtmosphereState]:
+    """Return the previous result if called again with the same array.
+
+    Solvers ask for the rate of change and the Jacobian at the same point.
+    """
+    last_input = last_result = None
+
+    def wrapper(array: FreckllArray) -> AtmosphereState:
+        nonlocal last_input, last_result
+        if last_input is None or not np.array_equal(array, last_input):
+            last_result = function(array)
+            # Solvers may reuse the memory of their arrays
+            last_input = array.copy()
+        return last_result
+
+    return wrapper
+
+
+def dndt(
+    t: float,
+    y: FreckllArray,
+    evaluate: Callable[[FreckllArray], AtmosphereState],
+    vmr_shape: tuple[int, int],
+    transform: Transform,
+) -> FreckllArray:
+    """Calculate the rate of change of the VMR."""
+    from ..ode import convert_fm_to_y, convert_y_to_fm, dilution_term
+
+    y = transform.inverse_transform(y)
+    vmr = convert_y_to_fm(y, *vmr_shape)
+    dvmr_dt = evaluate(vmr).dvmr_dt
+
+    return convert_fm_to_y(dvmr_dt + dilution_term(dvmr_dt, vmr)) * transform.derivative(y)
 
 
 def jac(
     t: float,
     y: FreckllArray,
-    density: Optional[u.Quantity] = None,
-    temperature: Optional[u.Quantity] = None,
-    pressure: Optional[u.Quantity] = None,
-    kzz: Optional[u.Quantity] = None,
-    planet_radius: Optional[u.Quantity] = None,
-    planet_mass: Optional[u.Quantity] = None,
-    masses: Optional[u.Quantity] = None,
-    network: Optional[ChemicalNetwork] = None,
-    photochemistry: Optional[Optional[PhotoChemistry]] = None,
-    vmr_shape: Optional[tuple[int, ...]] = None,
-    enable_diffusion: bool = True,
-    enable_settling: bool = True,
-    transform: Transform = UnityTransform,
-) -> FreckllArray:
-    from freckll.chegp import compute_dndt_vertical, compute_jacobian_sparse
-    from freckll.diffusion import molecular_diffusion_fuller
-    from freckll.distill import ksum
-    from freckll.kinetics import alpha_term, solve_altitude_profile
-    from freckll.ode import (
+    evaluate: Callable[[FreckllArray], AtmosphereState],
+    vmr_shape: tuple[int, int],
+    transform: Transform,
+) -> spmatrix:
+    """Calculate the Jacobian of the rate of change of the VMR."""
+    from ..chegp import compute_jacobian_sparse
+    from ..ode import (
         construct_dilution_jacobian_sparse,
         construct_jacobian_reaction_terms_sparse,
-        construct_reaction_terms,
         convert_fm_to_y,
         convert_y_to_fm,
         dilution_term,
     )
 
-    from ..network import map_production_loss
-
     y = transform.inverse_transform(y)
-
-    density = density.to(u.cm**-3)
-    masses = masses
-    # altitude = altitude << u.km
-    kzz = kzz.to(u.cm**2 / u.s)
     vmr = convert_y_to_fm(y, *vmr_shape)
-    mu = ksum(masses[:, None].value * vmr, k=4) << masses.unit
-    number_density = density * vmr
-    altitude = solve_altitude_profile(
-        temperature,
-        mu,
-        pressure,
-        planet_mass,
-        planet_radius,
-    )
+    state = evaluate(vmr)
+    f = state.dvmr_dt
 
-    mole_diffusion = molecular_diffusion_fuller(network.species, number_density, temperature, pressure) * float(
-        enable_diffusion
-    )
-
-    reactions = network.compute_reactions(vmr, with_production_loss=False)
-    if photochemistry is not None:
-        reactions = reactions + photochemistry.compute_reactions(number_density, altitude)
-
-    alpha = alpha_term(network.species, vmr)
-    products, loss = map_production_loss(reactions)
-
-    reaction_term = construct_reaction_terms(products, loss, network.species, density.size, k=4)
-    vert_term = compute_dndt_vertical(
-        vmr,
-        altitude,
-        planet_radius,
-        planet_mass,
-        density,
-        masses,
-        mu,
-        temperature,
-        mole_diffusion,
-        kzz,
-        alpha=alpha,
-        enable_settling=enable_settling,
-    )
-
-    f = (reaction_term) / density.value + vert_term
-
-    react_mat = construct_jacobian_reaction_terms_sparse(loss, network.species, number_density.value)
-
-    vert_mat = compute_jacobian_sparse(
-        vmr,
-        altitude,
-        planet_radius,
-        planet_mass,
-        density,
-        masses,
-        mu,
-        temperature,
-        mole_diffusion,
-        kzz,
-        alpha=alpha,
-        enable_settling=enable_settling,
-    )
-
+    vert_mat = compute_jacobian_sparse(**state.vertical_args)
+    react_mat = construct_jacobian_reaction_terms_sparse(state.loss, state.species, state.number_density.value)
     total_mat = vert_mat + react_mat + construct_dilution_jacobian_sparse(react_mat, f, vmr)
-    f += dilution_term(f, vmr)
 
-    return transform.transform_jacobian(total_mat, y, convert_fm_to_y(f))
+    return transform.transform_jacobian(total_mat, y, convert_fm_to_y(f + dilution_term(f, vmr)))
 
 
 class Solver(Loggable):
@@ -433,39 +392,24 @@ class Solver(Loggable):
             transform = UnityTransform()
         density = air_density(self.temperature, self.pressure)
         self.info("Using Transform: %s", transform.__class__.__name__)
-        f = partial(
-            dndt,
-            density=density,
-            temperature=self.temperature,
-            pressure=self.pressure,
-            kzz=self.kzz,
-            planet_radius=self.planet_radius,
-            planet_mass=self.planet_mass,
-            masses=self.network.masses,
-            network=self.network,
-            photochemistry=self.photochemistry,
-            vmr_shape=vmr.shape,
-            enable_diffusion=enable_diffusion,
-            enable_settling=enable_settling,
-            transform=transform,
+        evaluate = remember_last(
+            partial(
+                evaluate_atmosphere,
+                density=density,
+                temperature=self.temperature,
+                pressure=self.pressure,
+                kzz=self.kzz,
+                planet_radius=self.planet_radius,
+                planet_mass=self.planet_mass,
+                masses=self.network.masses,
+                network=self.network,
+                photochemistry=self.photochemistry,
+                enable_diffusion=enable_diffusion,
+                enable_settling=enable_settling,
+            )
         )
-
-        jacobian = partial(
-            jac,
-            density=density,
-            temperature=self.temperature,
-            pressure=self.pressure,
-            kzz=self.kzz,
-            planet_radius=self.planet_radius,
-            planet_mass=self.planet_mass,
-            masses=self.network.masses,
-            network=self.network,
-            photochemistry=self.photochemistry,
-            vmr_shape=vmr.shape,
-            enable_diffusion=enable_diffusion,
-            enable_settling=enable_settling,
-            transform=transform,
-        )
+        f = partial(dndt, evaluate=evaluate, vmr_shape=vmr.shape, transform=transform)
+        jacobian = partial(jac, evaluate=evaluate, vmr_shape=vmr.shape, transform=transform)
 
         self.debug("Solving with %s solver", self.__class__.__name__)
         y0 = convert_fm_to_y(vmr)

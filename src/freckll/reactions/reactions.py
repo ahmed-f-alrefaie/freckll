@@ -265,32 +265,24 @@ def decomposition_reaction(
 
     k0 = arrhenius_constant(a0, n0, er0, temperature)
 
-    def _react(
-        concentration: FreckllArray,
-        k0: FreckllArray = k0,
-        products: list[SpeciesFormula] = products,
-        temperature: FreckllArray = temperature,
-        thermo_reactants: FreckllArray = thermo_reactants,
-        thermo_products: FreckllArray = thermo_products,
-        invert: bool = invert,
-    ) -> list[FreckllArray]:
-        k_rate = np.copy(k0)
-        m = np.sum(concentration, axis=0)
-        if invert:
-            k0inv, _, keq = invert_reaction(thermo_products, thermo_reactants, k0, np.zeros_like(k0), temperature)
-            inv_k_rate = k0inv
-            if len(products) > 1:
-                inv_k_rate_coll = collision_rate_limit(products, inv_k_rate, np.zeros_like(k0), m, temperature)
+    # Nothing here depends on the concentration, so it is only computed once. Without a
+    # high-pressure limit the collision limit does not use the concentration either.
+    zero = np.zeros_like(k0)
+    k_rate = np.copy(k0)
+    rates = [k_rate]
+    if invert:
+        k0inv, _, keq = invert_reaction(thermo_products, thermo_reactants, k0, zero, temperature)
+        inv_k_rate = k0inv
+        if len(products) > 1:
+            inv_k_rate_coll = collision_rate_limit(products, inv_k_rate, zero, zero, temperature)
 
-                check_rate = k0inv != inv_k_rate_coll
+            check_rate = k0inv != inv_k_rate_coll
 
-                k_rate[check_rate] = inv_k_rate_coll[check_rate] * keq[check_rate]
-                inv_k_rate = inv_k_rate_coll
-            return [k_rate, inv_k_rate]
+            k_rate[check_rate] = inv_k_rate_coll[check_rate] * keq[check_rate]
+            inv_k_rate = inv_k_rate_coll
+        rates = [k_rate, inv_k_rate]
 
-        return [k_rate]
-
-    return _react
+    return lambda concentration: rates
 
 
 def corps_reaction(
@@ -324,40 +316,31 @@ def corps_reaction(
 
     k0 = arrhenius_constant(a0, n0, er0, temperature)
 
-    def _react(
-        concentration: FreckllArray,
-        k0: FreckllArray = k0,
-        reactants: list[SpeciesFormula] = reactants,
-        products: list[SpeciesFormula] = products,
-        temperature: FreckllArray = temperature,
-        thermo_reactants: FreckllArray = thermo_reactants,
-        thermo_products: FreckllArray = thermo_products,
-        invert: bool = invert,
-    ) -> list[FreckllArray]:
-        k_rate = np.copy(k0)
-        m = np.sum(concentration, axis=0)
+    # Nothing here depends on the concentration, so it is only computed once. Without a
+    # high-pressure limit the collision limit does not use the concentration either.
+    zero = np.zeros_like(k0)
+    k_rate = np.copy(k0)
 
-        if len(reactants) < 3:
-            k_rate = collision_rate_limit(reactants, k_rate, np.zeros_like(k0), m, temperature)
+    if len(reactants) < 3:
+        k_rate = collision_rate_limit(reactants, k_rate, zero, zero, temperature)
 
-        if invert:
-            k0inv, _, keq = invert_reaction(thermo_products, thermo_reactants, k0, np.zeros_like(k0), temperature)
+    rates = [k_rate]
+    if invert:
+        k0inv, _, keq = invert_reaction(thermo_products, thermo_reactants, k0, zero, temperature)
 
-            inv_k_rate = k0inv
+        inv_k_rate = k0inv
 
-            if len(products) > 1:
-                inv_k_rate_coll = collision_rate_limit(products, inv_k_rate, np.zeros_like(k0), m, temperature)
+        if len(products) > 1:
+            inv_k_rate_coll = collision_rate_limit(products, inv_k_rate, zero, zero, temperature)
 
-                check_rate = k0inv != inv_k_rate_coll
+            check_rate = k0inv != inv_k_rate_coll
 
-                k_rate[check_rate] = inv_k_rate_coll[check_rate] * keq[check_rate]
+            k_rate[check_rate] = inv_k_rate_coll[check_rate] * keq[check_rate]
 
-                inv_k_rate = inv_k_rate_coll
-            return [k_rate, inv_k_rate]
+            inv_k_rate = inv_k_rate_coll
+        rates = [k_rate, inv_k_rate]
 
-        return [k_rate]
-
-    return _react
+    return lambda concentration: rates
 
 
 def de_excitation_reaction(
@@ -608,38 +591,28 @@ def manybody_plog_reaction(
     # f = RectBivariateSpline(temperature_test, p0_plog, k0_log)
     # k0 = np.array([f(t, p)[0] for t, p in zip(temperature, p_log)])[:, 0]
 
-    def _react(
-        concentration: FreckllArray,
-        k0: FreckllArray = k0,
-        reactants: list[SpeciesFormula] = reactants,
-        products: list[SpeciesFormula] = products,
-        temperature: FreckllArray = temperature,
-        thermo_reactants: FreckllArray = thermo_reactants,
-        thermo_products: FreckllArray = thermo_products,
-        invert: bool = invert,
-    ) -> list[FreckllArray]:
-        m = np.sum(concentration, axis=0)
+    # Nothing here depends on the concentration, so it is only computed once. Without a
+    # high-pressure limit the collision limit does not use the concentration either.
+    zero = np.zeros_like(k0)
+    krate = np.copy(k0)
+    if len(reactants) < 3:
+        krate = collision_rate_limit(reactants, k0, zero, zero, temperature)
 
-        krate = np.copy(k0)
-        if len(reactants) < 3:
-            krate = collision_rate_limit(reactants, k0, np.zeros_like(k0), m, temperature)
+    rates = [krate]
+    if invert:
+        k0inv, _, keq = invert_reaction(thermo_products, thermo_reactants, k0, zero, temperature)
 
-        if invert:
-            k0inv, _, keq = invert_reaction(thermo_products, thermo_reactants, k0, np.zeros_like(k0), temperature)
+        inv_k_rate = k0inv
+        if len(products) > 1:
+            inv_k_rate_coll = collision_rate_limit(products, inv_k_rate, zero, zero, temperature)
 
-            inv_k_rate = k0inv
-            if len(products) > 1:
-                inv_k_rate_coll = collision_rate_limit(products, inv_k_rate, np.zeros_like(k0), m, temperature)
+            check_rate = inv_k_rate != inv_k_rate_coll
 
-                check_rate = inv_k_rate != inv_k_rate_coll
+            krate[check_rate] = inv_k_rate_coll[check_rate] * keq[check_rate]
+            inv_k_rate = inv_k_rate_coll
+        rates = [krate, inv_k_rate]
 
-                krate[check_rate] = inv_k_rate_coll[check_rate] * keq[check_rate]
-                inv_k_rate = inv_k_rate_coll
-            return [krate, inv_k_rate]
-
-        return [krate]
-
-    return _react
+    return lambda concentration: rates
 
 
 def decomposition_plog(
@@ -695,32 +668,23 @@ def decomposition_plog(
     # print(k0_log.shape, p0_plog.shape)
     # f = RectBivariateSpline(temperature_test, p0_plog, k0_log,ky=min(3, p0_plog.size - 1))
     # k0 = np.array([f(t, p)[0] for t, p in zip(temperature, p_log)])[:, 0]
-    def _react(
-        concentration: FreckllArray,
-        k0: FreckllArray = k0,
-        products: list[SpeciesFormula] = products,
-        temperature: FreckllArray = temperature,
-        thermo_reactants: FreckllArray = thermo_reactants,
-        thermo_products: FreckllArray = thermo_products,
-        invert: bool = invert,
-    ) -> list[FreckllArray]:
-        m = np.sum(concentration, axis=0)
+    # Nothing here depends on the concentration, so it is only computed once. Without a
+    # high-pressure limit the collision limit does not use the concentration either.
+    zero = np.zeros_like(k0)
+    krate = np.copy(k0)
 
-        krate = np.copy(k0)
+    rates = [krate]
+    if invert:
+        k0inv, _, keq = invert_reaction(thermo_products, thermo_reactants, k0, zero, temperature)
 
-        if invert:
-            k0inv, _, keq = invert_reaction(thermo_products, thermo_reactants, k0, np.zeros_like(k0), temperature)
+        inv_k_rate = k0inv
+        if len(products) > 1:
+            inv_k_rate_coll = collision_rate_limit(products, inv_k_rate, zero, zero, temperature)
 
-            inv_k_rate = k0inv
-            if len(products) > 1:
-                inv_k_rate_coll = collision_rate_limit(products, inv_k_rate, np.zeros_like(k0), m, temperature)
+            check_rate = inv_k_rate != inv_k_rate_coll
 
-                check_rate = inv_k_rate != inv_k_rate_coll
+            krate[check_rate] = inv_k_rate_coll[check_rate] * keq[check_rate]
+            inv_k_rate = inv_k_rate_coll
+        rates = [krate, inv_k_rate]
 
-                krate[check_rate] = inv_k_rate_coll[check_rate] * keq[check_rate]
-                inv_k_rate = inv_k_rate_coll
-            return [krate, inv_k_rate]
-
-        return [krate]
-
-    return _react
+    return lambda concentration: rates

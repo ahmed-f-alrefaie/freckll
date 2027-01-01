@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from freckll.species import SpeciesFormula
+
 # Test values come from pychegp code
 
 
@@ -576,3 +578,34 @@ def test_plog_outside_table_uses_edge_rate():
     )
 
     np.testing.assert_allclose(rate, [1e-12, 1e-11, 1e-10])
+
+
+def test_constant_rates_follow_the_temperature():
+    """Rates that only depend on temperature are computed once per profile, not once for all."""
+    from functools import partial
+
+    from freckll.reactions.data import ReactionCall
+    from freckll.reactions.reactions import corps_reaction
+
+    species = [SpeciesFormula(s) for s in ("H2", "O", "OH", "H")]
+    call = ReactionCall(
+        species,
+        species[:2],
+        species[2:],
+        [],
+        True,
+        partial(corps_reaction, [1e-14, 1.0, 3000.0, 0.0, 0.0], True, species[:2], species[2:]),
+    )
+    thermo = np.ones((4, 2, 3))
+    concentration = np.ones((4, 3))
+
+    call.compile(np.full(3, 1000.0), np.ones(3), thermo)
+    cold = [r.reaction_rate for r in call(concentration)]
+    call.compile(np.full(3, 2000.0), np.ones(3), thermo)
+    hot = [r.reaction_rate for r in call(concentration)]
+
+    np.testing.assert_allclose(cold[0], 1e-14 * 1000 * np.exp(-3.0))
+    np.testing.assert_allclose(hot[0], 1e-14 * 2000 * np.exp(-1.5))
+    # No difference in enthalpy or entropy, so the reverse rate is the same
+    np.testing.assert_allclose(cold[1], cold[0])
+    np.testing.assert_allclose(hot[1], hot[0])
