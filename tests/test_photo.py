@@ -3,7 +3,21 @@
 import numpy as np
 from astropy import units as u
 
-from freckll.reactions.photo import CrossSection, PhotoMolecule, QuantumYield
+from freckll.network import PhotoChemistry
+from freckll.reactions.photo import (
+    CrossSection,
+    PhotoMolecule,
+    PhotoReactionCall,
+    QuantumYield,
+    StarSpectra,
+    optical_depth,
+    radiative_transfer,
+)
+from freckll.species import SpeciesFormula
+
+SPECIES = [SpeciesFormula(s) for s in ("H2O", "OH", "H", "CO2", "CO", "O")]
+ALTITUDE = np.array([0.0, 100.0, 250.0]) * u.km
+NUMBER_DENSITY = np.linspace(1, 3, 18).reshape(6, 3) * 1e13 / u.cm**3
 
 
 def test_photomolecule_no_yield():
@@ -108,3 +122,83 @@ def test_rayleigh():
     check_cross = rayleigh_species["N2"](wavelength)
 
     check_cross.cross_section.to(u.cm**2)
+
+
+def _photo_molecule(name, cross_section, cls=PhotoMolecule):
+    wavelengths = np.array([100.0, 200.0, 300.0]) * u.nm
+    molecule = cls(name, CrossSection(name, wavelengths, np.array(cross_section) * 1e-20 * u.cm**2))
+    molecule.add_quantum_yield(1, QuantumYield(name, 1, wavelengths, np.array([0.2, 0.5, 0.9])))
+    return molecule
+
+
+def _compute(calls):
+    """Compile the reactions for a star given in energy units and compute them."""
+    photochemistry = PhotoChemistry(SPECIES, calls)
+    # Uneven grid that does not match the cross-sections
+    wavelengths = np.array([90.0, 120.0, 170.0, 180.0, 250.0, 290.0, 320.0]) * u.nm
+    photochemistry.set_spectra(StarSpectra(wavelengths, np.arange(1.0, 8.0) * u.W / u.m**2 / u.nm, 1 * u.AU), 1 * u.AU)
+    photochemistry.compile_chemistry(np.full(3, 1000.0) * u.K, np.ones(3) * u.bar)
+    return photochemistry, photochemistry.compute_reactions(NUMBER_DENSITY, ALTITUDE)
+
+
+def test_rates_match_each_reaction_on_its_own():
+    """Computing all rates together gives the same as integrating one reaction at a time."""
+    water, co2 = _photo_molecule(SPECIES[0], [3, 2, 1]), _photo_molecule(SPECIES[3], [1, 5, 2])
+    calls = [
+        PhotoReactionCall(water, SPECIES[1:3], 1, SPECIES),
+        PhotoReactionCall(co2, SPECIES[4:], 1, SPECIES),
+        # No yield for this branch, so it is one
+        PhotoReactionCall(co2, SPECIES[4:], 2, SPECIES),
+    ]
+    photochemistry, reactions = _compute(calls)
+
+    tau = optical_depth(
+        ALTITUDE, NUMBER_DENSITY, photochemistry.cross_section_array, photochemistry.cross_section_indices
+    )
+    flux = radiative_transfer(photochemistry.incident_flux, tau, photochemistry.incident_angle)
+
+    assert len(reactions) == len(calls)
+    for call, actual in zip(photochemistry.working_reaction_calls, reactions):
+        (expected,) = call(flux, NUMBER_DENSITY)
+        assert (actual.reaction_rate > 0).all()
+        np.testing.assert_allclose(actual.reaction_rate, expected.reaction_rate, rtol=1e-12)
+        np.testing.assert_allclose(actual.dens_krate, expected.dens_krate, rtol=1e-12)
+        assert actual.products == expected.products
+
+
+def test_custom_photo_reactions_are_not_bypassed():
+    """Subclasses with their own rate are used, next to ordinary reactions and in the same order."""
+
+    class FixedRateMolecule(PhotoMolecule):
+        def reaction_rate(self, branch_id, flux):
+            return np.full(flux.shape[0], 7.0)
+
+    class DoubledReaction(PhotoReactionCall):
+        def __call__(self, flux, number_density):
+            (reaction,) = super().__call__(flux, number_density)
+            reaction.reaction_rate = reaction.reaction_rate * 2
+            return [reaction]
+
+    water = _photo_molecule(SPECIES[0], [3, 2, 1])
+    fixed = _photo_molecule(SPECIES[3], [1, 5, 2], FixedRateMolecule)
+    _, (doubled, ordinary, constant) = _compute([
+        DoubledReaction(water, SPECIES[1:3], 1, SPECIES),
+        PhotoReactionCall(water, SPECIES[1:3], 1, SPECIES),
+        PhotoReactionCall(fixed, SPECIES[4:], 1, SPECIES),
+    ])
+
+    np.testing.assert_allclose(doubled.reaction_rate, 2 * ordinary.reaction_rate)
+    np.testing.assert_array_equal(constant.reaction_rate, 7.0)
+    np.testing.assert_allclose(constant.dens_krate, 7.0 * NUMBER_DENSITY[3].value)
+
+
+def test_optical_depth():
+    """Each layer adds density * thickness * cross-section of every absorber."""
+    cross_sections = np.array([[1.0, 2.0], [3.0, 0.0]]) * 1e-20 * u.cm**2
+    tau = optical_depth(ALTITUDE, NUMBER_DENSITY, cross_sections, np.array([0, 3]))
+
+    # The top layer is as thick as the one below it
+    thickness = np.array([100.0, 150.0, 150.0]) * 1e5
+    density = NUMBER_DENSITY.value
+    expected = np.array([(1 * density[0] + 3 * density[3]) * thickness, 2 * density[0] * thickness]).T * 1e-20
+    np.testing.assert_allclose(tau.to_value(u.dimensionless_unscaled), expected)

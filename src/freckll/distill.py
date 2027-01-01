@@ -5,7 +5,7 @@ import typing as t
 import numba as nb
 import numpy as np
 
-from .types import FreckllArray
+from .types import FreckllArray, FreckllArrayInt
 
 
 class UnsupportedDimension(Exception):
@@ -54,6 +54,32 @@ def distill_jit_2d(array: FreckllArray) -> FreckllArray:
             array[i - 1, j] = (array[i, j] - (x - z)) + (array[i - 1, j] - z)
             array[i, j] = x
     return array
+
+
+@nb.njit(nogil=True)
+def compensated_product(
+    targets: FreckllArrayInt,
+    sources: FreckllArrayInt,
+    factors: FreckllArrayInt,
+    values: FreckllArray,
+    num_targets: int,
+) -> FreckllArray:
+    """Sum ``factors * values[sources]`` into ``targets``, and add the rounding errors back at the end.
+
+    This is a sparse matrix product. Production and loss nearly cancel, so a plain sum is too inaccurate.
+    """
+    total = np.zeros((num_targets, values.shape[1]))
+    error = np.zeros_like(total)
+    for i in range(targets.size):
+        target, source, factor = targets[i], sources[i], factors[i]
+        for j in range(values.shape[1]):
+            x = factor * values[source, j]
+            old = total[target, j]
+            new = old + x
+            z = new - old
+            error[target, j] += (old - (new - z)) + (x - z)
+            total[target, j] = new
+    return total + error
 
 
 def distill_1d(array: FreckllArray, k: int) -> FreckllArray:

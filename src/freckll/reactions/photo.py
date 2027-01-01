@@ -1,5 +1,6 @@
 """Module related to loading in photodisocciation data."""
 
+import copy
 import typing as t
 
 import numpy as np
@@ -9,6 +10,8 @@ from astropy import units as u
 from ..reactions.data import Reaction
 from ..species import SpeciesDict, SpeciesFormula
 from ..types import FreckllArray
+
+PHOTON_FLUX = u.photon / u.cm**2 / u.s / u.nm
 
 
 class StarSpectra:
@@ -97,10 +100,10 @@ class CrossSection:
 
         """
         if not isinstance(other, CrossSection):
-            raise TypeError("Can only add CrossSection objects")
+            raise TypeError("Can only add CrossSection objects")  # noqa: TRY003
 
         if self.molecule != other.molecule:
-            raise ValueError("Cannot add cross sections of different molecules")
+            raise ValueError("Cannot add cross sections of different molecules")  # noqa: TRY003
 
         return CrossSection(self.molecule, self.wavelength, self.cross_section + other.cross_section)
 
@@ -219,7 +222,10 @@ class PhotoMolecule:
         """
 
         new_cross_section = self.cross_section.interp_to(wavelength, temperature, pressure)
-        new_molecule = PhotoMolecule(self.molecule, new_cross_section)
+        # Copy to keep the type of subclasses
+        new_molecule = copy.copy(self)
+        new_molecule.cross_section = new_cross_section
+        new_molecule.quantum_yields = {}
 
         for branch_id, qy in self.quantum_yields.items():
             new_molecule.add_quantum_yield(branch_id, qy.interp_to(wavelength))
@@ -252,7 +258,7 @@ class PhotoMolecule:
 
         """
         qy = self.get_quantum_yield(branch_id)
-        flux = flux.to(u.photon / u.cm**2 / u.s / u.nm, equivalencies=u.spectral_density(self.cross_section.wavelength))
+        flux = flux.to(PHOTON_FLUX, equivalencies=u.spectral_density(self.cross_section.wavelength))
         reaction_rate = (
             np.trapezoid(qy.qy * self.cross_section.cross_section * flux, self.cross_section.wavelength, axis=-1)
             / u.photon
@@ -293,6 +299,7 @@ class PhotoReactionCall:
         self.product_indices = product_indices
         if self.product_indices is None:
             self.product_indices = np.array([species_list.index(p) for p in products], dtype=np.int64)
+        self.reactants_indices = np.array([self.reactant_index])
         self.branch_id = branch_id
         self.tags = list(set(self.tags))
 
@@ -312,16 +319,10 @@ class PhotoReactionCall:
 
 
         """
-        reactant = self.reactant.interp_to(wavelength, temperature, pressure)
-
-        return PhotoReactionCall(
-            reactant,
-            self.products,
-            self.branch_id,
-            reactant_index=self.reactant_index,
-            product_indices=self.product_indices,
-            tags=self.tags,
-        )
+        # Copy to keep the type of subclasses
+        new_call = copy.copy(self)
+        new_call.reactant = self.reactant.interp_to(wavelength, temperature, pressure)
+        return new_call
 
     @property
     def molecule(self) -> SpeciesFormula:
@@ -348,19 +349,51 @@ class PhotoReactionCall:
 
         """
         reaction_rate = self.reactant.reaction_rate(self.branch_id, flux)
+        return [self.build_reaction(reaction_rate, number_density.to(u.cm**-3).value)]
 
+    def rate_weights(self) -> t.Optional[FreckllArray]:
+        """Weights that turn a photon flux into the reaction rate.
+
+        The rate is the sum of the weights times the flux in ``PHOTON_FLUX`` units, which lets
+        the rates of all reactions be computed together.
+
+        Returns:
+            The weight of each wavelength, or None if a subclass computes the rate its own way.
+
+        """
+        if (
+            type(self).__call__ is not PhotoReactionCall.__call__
+            or type(self.reactant).reaction_rate is not PhotoMolecule.reaction_rate
+        ):
+            return None
+
+        # Trapezoidal rule
+        half_step = np.diff(self.cross_section.wavelength.to(u.nm).value) / 2
+        step = np.append(half_step, 0) + np.append(0, half_step)
+        quantum_yield = self.reactant.get_quantum_yield(self.branch_id).qy
+
+        return quantum_yield * self.cross_section.cross_section.to(u.cm**2).value * step
+
+    def build_reaction(self, reaction_rate: FreckllArray, number_density: FreckllArray) -> Reaction:
+        """Create the reaction for the given rate.
+
+        Args:
+            reaction_rate: The reaction rate in 1/s.
+            number_density: The number density of all species in 1/cm3.
+
+        """
         reaction = Reaction(
             reactants=[self.reactant.molecule],
             products=self.products,
-            reactants_indices=np.array([self.reactant_index]),
+            reactants_indices=self.reactants_indices,
             product_indices=self.product_indices,
             reaction_rate=reaction_rate,
             tags=self.tags,
         )
 
-        reaction.calculate_density_krate(number_density.to(u.cm**-3).value)
+        reaction.calculate_density_krate(number_density)
 
-        return [reaction]
+        return reaction
 
 
 def rayleigh(spectral_grid: u.Quantity, alpha: u.Quantity, depolar_factor: float) -> u.Quantity:
@@ -428,13 +461,9 @@ def optical_depth(
     dz[:-1] = np.diff(altitude)
     dz[-1] = dz[-2]
 
-    number_density_dz = number_density * dz
+    column_density = (number_density * dz)[cross_section_indices]
 
-    cross_section_density = cross_sections[:, None, :] * number_density_dz[cross_section_indices, :, None]
-
-    tau = np.sum(cross_section_density, axis=0).decompose()
-
-    return tau
+    return (column_density.T @ cross_sections).decompose()
 
 
 def radiative_transfer(
@@ -461,10 +490,14 @@ def radiative_transfer(
 
     """
 
-    tau = np.exp(-optical_depth / np.cos(incident_angle))
+    tau = np.exp(-optical_depth / np.cos(incident_angle)).value
 
-    flux_down = np.zeros_like(tau.value) << flux_top.unit
-    flux_up = np.zeros_like(tau.value) << flux_top.unit
+    # Plain arrays, as units are slow in the loops over layers
+    unit = flux_top.unit
+    flux_top = flux_top.value
+
+    flux_down = np.zeros_like(tau)
+    flux_up = np.zeros_like(tau)
 
     flux_down[-1] = flux_top * tau[-1]
     num_layers = flux_down.shape[0]
@@ -484,8 +517,6 @@ def radiative_transfer(
 
     # Propagate the flux downwards from toa to boa
     flux_down2[-1] = (0.5 * ((1 - tau[-1]) * (flux_up[-1] + flux_top)) + flux_top) * tau[-1]
-
-    flux_down2[-1] = (0.5 * ((1 - tau[-1]) * (flux_up[-1] + flux_top)) + flux_top) * tau[-1]
     for layer in reversed(range(num_layers)[:-1]):
         flux_down2[layer] = (
             0.5 * ((1 - tau[layer]) * (flux_up[layer] + flux_down[layer + 1])) + flux_down2[layer + 1]
@@ -497,4 +528,4 @@ def radiative_transfer(
             0.5 * ((1 - tau[layer - 1]) * (flux_up[layer - 1] + flux_down[layer])) + flux_up2[layer - 1]
         ) * tau[layer - 1]
 
-    return flux_up2 + flux_down2
+    return (flux_up2 + flux_down2) << unit
