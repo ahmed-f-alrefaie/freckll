@@ -10,7 +10,7 @@ from scipy import sparse
 from freckll.io.dispatcher import dispatch_solver
 from freckll.kinetics import AltitudeSolveError
 from freckll.solver import BDF, LSODA, Rosenbrock
-from freckll.solver.solver import Solver
+from freckll.solver.solver import Solver, remember_last
 from freckll.solver.transform import Log10Transform, LogitTransform, LogTransform, UnityTransform
 
 
@@ -181,3 +181,46 @@ def test_nonlinear_transforms_are_ignored_with_a_warning(name, monkeypatch, capl
     assert "is ignored" in caplog.text
     used = [received["transform"], received["f"].keywords["transform"], received["jac"].keywords["transform"]]
     assert all(isinstance(transform, UnityTransform) for transform in used)
+
+
+def test_remember_last_only_reuses_the_same_state():
+    """A solver that overwrites its array in place must not get the old result back."""
+    calls = []
+
+    def total(array):
+        calls.append(array.copy())
+        return array.sum()
+
+    evaluate = remember_last(total)
+    y = np.array([1.0, 2.0])
+    assert evaluate(y) == evaluate(y.copy()) == 3.0
+    assert len(calls) == 1
+
+    y[0] = 5.0
+    assert evaluate(y) == 7.0
+    assert len(calls) == 2
+
+
+def test_rosenbrock_reuses_evaluations():
+    """Each try needs two new rates of change, and a rejected step keeps its Jacobian."""
+    rates = np.array([0.1, 3.0])
+    calls = {"f": 0, "jac": []}
+
+    def f(t, y):
+        calls["f"] += 1
+        return -rates * y
+
+    def jac(t, y):
+        calls["jac"].append(y.copy())
+        return sparse.diags(-rates, format="csc")
+
+    # The first step is far too large, so some are rejected
+    result = Rosenbrock(None)._run_solver(
+        f, jac, np.ones(2), 0.0, 1.0, 2, UnityTransform(), rtol=1e-3, atol=1e-20, initial_step=1.0
+    )
+
+    assert result["success"]
+    assert len(np.unique(calls["jac"], axis=0)) == len(calls["jac"])
+    tries = (calls["f"] - 1) / 2
+    assert tries > len(calls["jac"])
+    assert (result["num_dndt_evals"], result["num_jac_evals"]) == (calls["f"], len(calls["jac"]))

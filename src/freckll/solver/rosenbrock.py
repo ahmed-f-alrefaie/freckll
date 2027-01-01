@@ -5,6 +5,7 @@ from typing import Optional
 
 import numpy as np
 from astropy import units as u
+from scipy.sparse import spmatrix
 
 from ..kinetics import AltitudeSolveError
 from ..types import FreckllArray
@@ -25,10 +26,23 @@ def update_timestep(timestep: float, error: float, min_factor: float = 0.1, max_
     return timestep * min(max_factor, max(min_factor, 0.9 / math.sqrt(max(error, 1e-10))))
 
 
-def step_second_order_rosenbrock(f: DyCallable, jac: JacCallable, y: FreckllArray, t: float, h: float) -> FreckllArray:
+def step_second_order_rosenbrock(
+    f: DyCallable, f_y: FreckllArray, jac_y: spmatrix, y: FreckllArray, t: float, h: float
+) -> Optional[tuple[FreckllArray, FreckllArray]]:
     """Single step of the second-order Rosenbrock method.
 
     Implementation based on VULCAN paper Tsai et al 2017 ApJS 228 Eq. A9
+
+    Args:
+        f: The function to integrate.
+        f_y: The value of f at y.
+        jac_y: The Jacobian of f at y.
+        y: The current solution.
+        t: The current time.
+        h: The timestep.
+
+    Returns:
+        The new solution and its error, or None if the step failed.
 
     """
     from scipy import sparse
@@ -36,16 +50,21 @@ def step_second_order_rosenbrock(f: DyCallable, jac: JacCallable, y: FreckllArra
 
     eye = sparse.eye(len(y), format="csc")
     gamma = 1 + 1 / math.sqrt(2)
-    lhs = eye - gamma * h * jac(0, y)
+    lhs = eye - gamma * h * jac_y
     # Supress RuntimeWarning
     with np.errstate(all="ignore"):
-        rhs = f(t, y)
-
         try:
-            solve = spla.splu(lhs).solve
+            # Layers only couple to their neighbours, so the natural order has the least fill-in
+            lu = spla.splu(lhs, permc_spec="NATURAL")
         except RuntimeError:  # Singular matrix
             return None
-        k1 = solve(rhs)
+
+        def solve(rhs: FreckllArray) -> FreckllArray:
+            # Refine once, as rounding errors in large steps otherwise cause needless rejections
+            x = lu.solve(rhs)
+            return x + lu.solve(rhs - lhs @ x)
+
+        k1 = solve(f_y)
 
         new_f = f(t, y + h * k1) - 2 * k1
 
@@ -167,6 +186,10 @@ class Rosenbrock(Solver):
         iterations = 0
         success = False
 
+        # Known once y is accepted, and still valid if the step from it is rejected
+        f_y = None
+        jac_y = None
+
         if max_solve_time is not None:
             max_solve_time = max_solve_time.to(u.s).value
 
@@ -178,8 +201,6 @@ class Rosenbrock(Solver):
         t_eval_index = 0
         while t < t1:
             # Step the solver
-            f_eval += 2
-            jac_eval += 1
             iterations += 1
             current_time = time.time() - start_time
             # Break if the maximum number of iterations is reached
@@ -200,7 +221,14 @@ class Rosenbrock(Solver):
             # NaN marks a failed step
             error = np.nan
             try:
-                result = step_second_order_rosenbrock(f, jac, y_transform, t, h)
+                if f_y is None:
+                    f_y = f(t, y_transform)
+                    f_eval += 1
+                if jac_y is None:
+                    jac_y = jac(t, y_transform)
+                    jac_eval += 1
+                f_eval += 1
+                result = step_second_order_rosenbrock(f, f_y, jac_y, y_transform, t, h)
                 if result is not None:
                     y_new, y_error = result
                     y_new = transform.inverse_transform(y_new)
@@ -209,7 +237,8 @@ class Rosenbrock(Solver):
                     if not strict and isinstance(transform, UnityTransform):
                         y_new = np.maximum(y_new, tiny)
 
-                    test_f = f(t, transform.transform(y_new))
+                    test_f = f(t + h, transform.transform(y_new))
+                    f_eval += 1
 
                     if np.all(np.isfinite(y_new) & np.isfinite(test_f) & (y_new >= 0)):
                         # Convert the error from the transformed variable to y
@@ -230,6 +259,8 @@ class Rosenbrock(Solver):
             # Accept the step
             track_y.append(y_new)
             y = np.copy(y_new)
+            f_y = test_f
+            jac_y = None
 
             t += h
             track_t.append(t)
