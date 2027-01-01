@@ -113,6 +113,39 @@ def test_rosenbrock_rejects_inaccurate_steps():
     assert error.max() < 5e-3
 
 
+def test_rosenbrock_dilution_by_unsettled_reactions():
+    """Fast reactions that are slightly off balance must not change an inert species in a long step."""
+    balance = 1e10
+    # A <-> 2B, and an inert species
+    change = np.array([-1.0, 2.0, 0.0])
+
+    def reaction(y):
+        return balance * (y[0] - y[1] ** 2)
+
+    def dilution_rate(y):
+        return np.full(3, change.sum() * reaction(y) / y.sum())
+
+    def f(t, y):
+        return change * reaction(y) - y * dilution_rate(y)
+
+    def jac(t, y):
+        d_reaction = balance * np.array([1.0, -2 * y[1], 0.0])
+        d_rate = change.sum() * d_reaction / y.sum()
+        return sparse.csc_matrix(np.outer(change, d_reaction) - np.outer(y, d_rate))
+
+    # Balanced, apart from one part in a million
+    y0 = np.array([0.25, 0.5 * (1 + 1e-6), 1e-5])
+    result = Rosenbrock(None)._run_solver(
+        f, jac, y0, 0.0, 1e7, 3, UnityTransform(), initial_step=1e5, dilution_rate=dilution_rate, maxiter=50
+    )
+
+    assert result["success"]
+    y = result["y"][-1]
+    np.testing.assert_allclose(y.sum(), y0.sum(), rtol=1e-6)
+    # Relative to the atoms in A and B, which reactions conserve
+    np.testing.assert_allclose(y[2] / (2 * y[0] + y[1]), y0[2] / (2 * y0[0] + y0[1]), rtol=1e-4)
+
+
 def test_rosenbrock_rejects_failed_altitude():
     """A step to a state without a valid altitude is retried."""
     calls = []

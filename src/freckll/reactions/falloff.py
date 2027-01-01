@@ -20,6 +20,11 @@ class FalloffFunction(t.Protocol):
     ) -> FreckllArray: ...
 
 
+def _log_reduced_pressure(k0: FreckllArray, m: FreckllArray, kinf: FreckllArray) -> FreckllArray:
+    """Log10 of k0 * m / kinf. Solvers also try states where m is slightly negative."""
+    return np.log10(np.maximum(k0 * m / kinf, 1e-300))
+
+
 def troe_falloff_term(
     k0: FreckllArray,
     kinf: FreckllArray,
@@ -80,7 +85,7 @@ def troe_falloff_term(
 
     c = -0.4 - 0.67 * log_fcent
     nf = 0.75 - 1.27 * log_fcent
-    log_k0kinfm = np.log10(k0 * m / kinf)
+    log_k0kinfm = _log_reduced_pressure(k0, m, kinf)
     log_falloff = log_fcent / (1 + ((log_k0kinfm + c) / (nf - d * (log_k0kinfm + c))) ** 2)
 
     return t.cast(FreckllArray, 10.0**log_falloff)
@@ -122,7 +127,7 @@ def sri_falloff(
         e_sri: The SRI falloff parameter.
     """
 
-    x_sri = 1 / (1 + np.log10(k0 * m / kinf) ** 2)
+    x_sri = 1 / (1 + _log_reduced_pressure(k0, m, kinf) ** 2)
 
     f_cent = (
         d_sri * (a_sri * np.exp(-b_sri / temperature) + np.exp(-temperature / c_sri))
