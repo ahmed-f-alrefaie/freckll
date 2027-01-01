@@ -12,14 +12,14 @@ T = t.TypeVar("T")
 
 def recursively_process_dictionary(
     dictionary: dict[str, t.Any | str],
-    callable: t.Callable[[str], T],
+    function: t.Callable[[str], T],
     ignore_keys: t.Optional[t.Sequence[str]] = (),
 ) -> dict[str, t.Any | T]:
     """Recursively process a dictionary, parsing strings into quantities.
 
     Args:
         dictionary: Dictionary to process.
-        callable: Function to apply to each value.
+        function: Function to apply to each value.
 
     """
 
@@ -29,9 +29,9 @@ def recursively_process_dictionary(
         if key in ignore_keys:
             continue
         if isinstance(value, search_type):
-            dictionary[key] = callable(value)
+            dictionary[key] = function(value)
         elif isinstance(value, dict):
-            dictionary[key] = recursively_process_dictionary(value, callable, ignore_keys=ignore_keys)
+            dictionary[key] = recursively_process_dictionary(value, function, ignore_keys=ignore_keys)
         if isinstance(
             value,
             (
@@ -42,9 +42,9 @@ def recursively_process_dictionary(
             value = list(value)
             for index, item in enumerate(value):
                 if isinstance(item, search_type):
-                    value[index] = callable(item)
+                    value[index] = function(item)
                 elif isinstance(item, dict):
-                    value[index] = recursively_process_dictionary(item, callable, ignore_keys=ignore_keys)
+                    value[index] = recursively_process_dictionary(item, function, ignore_keys=ignore_keys)
             dictionary[key] = value
     return dictionary
 
@@ -88,8 +88,7 @@ def load_yaml(yaml_data: str) -> dict:
 
 
     """
-    loader = yaml.SafeLoader
-    yaml_dict = yaml.load(yaml_data, Loader=loader)
+    yaml_dict = yaml.safe_load(yaml_data)
     return recursively_process_dictionary(yaml_dict, process_quantity, ignore_keys=["elements"])
 
 

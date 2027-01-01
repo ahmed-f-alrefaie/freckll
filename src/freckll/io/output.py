@@ -104,7 +104,7 @@ def write_solution_h5py(
 
     file_path = pathlib.Path(filename)
     if file_path.exists() and not overwrite:
-        raise FileExistsError(f"File {file_path} already exists.")
+        raise FileExistsError(f"File {file_path} already exists.")  # noqa: TRY003
 
     # Add freckll version to the file
 
@@ -253,7 +253,7 @@ def read_h5py_solution(
 
     file_path = pathlib.Path(filename)
     if not file_path.exists():
-        raise FileNotFoundError(f"File {file_path} does not exist.")
+        raise FileNotFoundError(f"File {file_path} does not exist.")  # noqa: TRY003
 
     with h5py.File(filename, "r") as f:
         solution = {
