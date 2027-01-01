@@ -184,3 +184,12 @@ def test_objects_from_file_match_native_run(monkeypatch):
     solver, kwargs = load_freckll_input("input.yml")
     native = solver.solve(**{**kwargs, "t_span": (0.0, 1e3)})["vmr"][-1]
     np.testing.assert_allclose(chemistry.mixProfile, native, rtol=1e-2, atol=1e-12)
+
+
+def test_taurex3_sulfur_network():
+    """The sulfur network gets its photolysis and solar sulfur without further settings."""
+    from freckll.taurex import FreckllChemistryInput
+
+    tau = FreckllChemistryInput(network="veillet-2026")
+    assert len(tau.photochemistry.photo_reaction_calls) == 83
+    assert dict(zip(tau._elements, tau._abundances))["S"] == 7.14

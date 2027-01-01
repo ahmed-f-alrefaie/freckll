@@ -13,8 +13,8 @@ from ..reactions.photo import StarSpectra
 from ..species import SpeciesFormula
 from ..venot import VenotChemicalNetwork, VenotPhotoChemistry
 
-Networks = t.Literal["veillet-2024", "venot-methanol-2020", "venot-methanol-2020-reduced"]
-Photonetworks = t.Literal["veillet-2024-photo", "venot-methanol-2020-photo"]
+Networks = t.Literal["veillet-2026", "veillet-2024", "venot-methanol-2020", "venot-methanol-2020-reduced"]
+Photonetworks = t.Literal["veillet-2026-photo", "veillet-2024-photo", "venot-methanol-2020-photo"]
 
 Stars = t.Literal[
     "55cnc", "adleo", "gj436", "gj3470", "hd128167", "hd189733", "hd209458", "sun", "wasp12", "wasp39", "wasp43"
@@ -255,6 +255,20 @@ def default_latest_network_loader() -> VenotChemicalNetwork:
     return VenotChemicalNetwork(full_network_path, composes_name="new_composes.dat", coeffs_name="new_coeff_nasa.dat")
 
 
+def default_sulfur_network_loader() -> VenotChemicalNetwork:
+    """Load the default full network with sulfur."""
+    import importlib.resources
+
+    network_path = importlib.resources.files("freckll.data") / "V25_FRECKLL" / "network"
+
+    return VenotChemicalNetwork(
+        network_path.resolve(),
+        composes_name="../composes.dat",
+        coeffs_name="../coeff_nasa.dat",
+        efficacies_name="../efficacites.dat",
+    )
+
+
 def default_venot_photonetwork_loader(species_list: list[SpeciesFormula]) -> VenotPhotoChemistry:
     """Load the default photo network."""
     import importlib.resources
@@ -289,6 +303,19 @@ def default_latest_photonetwork_loader(species_list: list[SpeciesFormula]) -> Ve
     )
 
 
+def default_sulfur_photonetwork_loader(species_list: list[SpeciesFormula]) -> VenotPhotoChemistry:
+    """Load the default photo network with sulfur."""
+    import importlib.resources
+
+    data_path = importlib.resources.files("freckll.data")
+
+    return VenotPhotoChemistry(
+        species_list,
+        photodissociation_file=(data_path / "V25_FRECKLL" / "photodissociations.dat").resolve(),
+        cross_section_path=(data_path / "Sections").resolve(),
+    )
+
+
 def default_photonetwork_loader(network: Photonetworks, species_list: list[SpeciesFormula]) -> VenotPhotoChemistry:
     """Load the default photo network.
 
@@ -299,7 +326,9 @@ def default_photonetwork_loader(network: Photonetworks, species_list: list[Speci
         The loaded network.
 
     """
-    if network == "veillet-2024-photo":
+    if network == "veillet-2026-photo":
+        return default_sulfur_photonetwork_loader(species_list)
+    elif network == "veillet-2024-photo":
         return default_latest_photonetwork_loader(species_list)
     elif network == "venot-methanol-2020-photo":
         return default_venot_photonetwork_loader(species_list)
@@ -318,7 +347,9 @@ def default_network_loader(network: Networks) -> VenotChemicalNetwork:
         The loaded network.
 
     """
-    if network == "veillet-2024":
+    if network == "veillet-2026":
+        return default_sulfur_network_loader()
+    elif network == "veillet-2024":
         return default_latest_network_loader()
     elif network == "venot-methanol-2020":
         return default_full_network_loader()
@@ -428,11 +459,16 @@ def ace_equil_chemistry_loader(
 
     from ..ace import equil_chemistry_ace
 
-    therm_file = therm_file or importlib.resources.files("freckll.data") / "new_nasa.therm"
+    missing = {element for s in species for element in s.composition_dict} - set(elements)
+    if missing:
+        raise ValueError(f"The network needs an abundance for {', '.join(sorted(missing))}")  # noqa: TRY003
+
+    # Also has all species of veillet-2024
+    default_therm_file = importlib.resources.files("freckll.data") / "V25_FRECKLL" / "nasa.therm"
 
     for x in [
-        therm_file,
-        importlib.resources.files("freckll.data") / "new_nasa.therm",
+        therm_file or default_therm_file,
+        default_therm_file,
         importlib.resources.files("freckll.data") / "NASA.therm",
     ]:
         try:
