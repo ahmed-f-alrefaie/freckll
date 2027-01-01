@@ -10,7 +10,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -24,6 +23,7 @@ dependencies = [
     "molmass>=2024.10.25",
     "numba>=0.60.0",
     "numpy>=2.0.2",
+    "pyyaml>=6.0.0",
     "scipy>=1.13.1",
 ]
 
@@ -87,6 +87,14 @@ show_error_codes = true
 [[tool.mypy.overrides]]
 module = "numba"
 ignore_missing_imports = true
+
+[tool.deptry]
+known_first_party = ["freckll"]
+
+[tool.deptry.per_rule_ignores]
+DEP001 = ["pydantic"] # Only in io/schema.py, which is not used
+DEP002 = ["freckll"] # Groups its own extras
+DEP004 = ["taurex", "IPython"] # Only imported when used from TauREx or a notebook
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

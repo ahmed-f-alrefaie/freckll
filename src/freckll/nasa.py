@@ -67,7 +67,7 @@ class NasaCoeffs:
             )
         elif coeffs.shape[0] == 9:
             h_coeffs: FreckllArray = (
-                - coeffs[0] / temperature**2
+                -coeffs[0] / temperature**2
                 + coeffs[1] * np.log(temperature) / temperature
                 + coeffs[2]
                 + coeffs[3] * temperature / 2
@@ -77,7 +77,7 @@ class NasaCoeffs:
                 + coeffs[7] / temperature
             )
             s_coeffs: FreckllArray = (
-                - 0.5 * coeffs[0] / temperature**2
+                -0.5 * coeffs[0] / temperature**2
                 - coeffs[1] / temperature
                 + coeffs[2] * np.log(temperature)
                 + coeffs[3] * temperature
@@ -87,6 +87,8 @@ class NasaCoeffs:
                 + coeffs[8]
             )
         else:
-            raise NotImplementedError(f"Unknown NASA format with {coeffs.shape[0]} coefficients : only NASA7 and NASA9 are supported")
+            raise NotImplementedError(
+                f"Unknown NASA format with {coeffs.shape[0]} coefficients : only NASA7 and NASA9 are supported"
+            )
 
         return (h_coeffs, s_coeffs)
