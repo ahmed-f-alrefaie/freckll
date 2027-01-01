@@ -249,14 +249,29 @@ def dndt(
     return convert_fm_to_y(dvmr_dt + dilution_term(dvmr_dt, vmr)) * transform.derivative(y)
 
 
+def dilution_rate(
+    y: FreckllArray, evaluate: Callable[[FreckllArray], AtmosphereState], vmr_shape: tuple[int, int]
+) -> FreckllArray:
+    """Calculate the rate at which each VMR is diluted by the gain in molecules of its layer."""
+    from ..ode import convert_fm_to_y, convert_y_to_fm
+
+    vmr = convert_y_to_fm(y, *vmr_shape)
+    rate = np.sum(evaluate(vmr).dvmr_dt, axis=0) / np.sum(vmr, axis=0)
+    return convert_fm_to_y(np.broadcast_to(rate, vmr_shape))
+
+
 def jac(
     t: float,
     y: FreckllArray,
     evaluate: Callable[[FreckllArray], AtmosphereState],
     vmr_shape: tuple[int, int],
     transform: Transform,
+    has_dilution_rate: bool = True,
 ) -> spmatrix:
-    """Calculate the Jacobian of the rate of change of the VMR."""
+    """Calculate the Jacobian of the rate of change of the VMR.
+
+    Without the dilution rate it only has the change of that rate, as if it is zero at this point.
+    """
     from ..chegp import compute_jacobian_sparse
     from ..ode import (
         construct_dilution_jacobian_sparse,
@@ -272,7 +287,7 @@ def jac(
 
     vert_mat = compute_jacobian_sparse(**state.vertical_args)
     react_mat = state.stoichiometry.jacobian(state.rates, state.number_density.value)
-    total_mat = vert_mat + react_mat + construct_dilution_jacobian_sparse(react_mat, f, vmr)
+    total_mat = vert_mat + react_mat + construct_dilution_jacobian_sparse(react_mat, f * has_dilution_rate, vmr)
 
     return transform.transform_jacobian(total_mat, y, convert_fm_to_y(f + dilution_term(f, vmr)))
 
@@ -280,6 +295,9 @@ def jac(
 class Solver(Loggable):
     default_atol = 1e-25
     default_rtol = 1e-2
+
+    # Whether the Jacobian assumes that the current dilution rate lasts
+    jacobian_has_dilution_rate = True
 
     def __init__(self, network: ChemicalNetwork, photochemistry: Optional[PhotoChemistry] = None):
         """Initialize the solver."""
@@ -427,6 +445,10 @@ class Solver(Loggable):
 
         self.debug("Solving with %s solver", self.__class__.__name__)
         y0 = convert_fm_to_y(vmr)
+
+        if not self.jacobian_has_dilution_rate and isinstance(transform, UnityTransform):
+            jacobian = partial(jacobian, has_dilution_rate=False)
+            solver_kwargs["dilution_rate"] = partial(dilution_rate, evaluate=evaluate, vmr_shape=vmr.shape)
 
         num_species = vmr.shape[0]
         solver_output = self._run_solver(

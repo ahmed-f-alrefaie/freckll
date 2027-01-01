@@ -609,3 +609,16 @@ def test_constant_rates_follow_the_temperature():
     # No difference in enthalpy or entropy, so the reverse rate is the same
     np.testing.assert_allclose(cold[1], cold[0])
     np.testing.assert_allclose(hot[1], hot[0])
+
+
+def test_troe_falloff_of_negative_density():
+    """Solvers try states that are slightly negative, which must behave like an empty gas."""
+    from freckll.reactions.falloff import troe_falloff_term
+
+    k0, kinf, temperature = np.full(3, 1e-30), np.full(3, 1e-10), np.full(3, 1500.0)
+    m = np.array([-1e-5, 0.0, 1e-5])
+
+    result = troe_falloff_term(k0, kinf, m, temperature, a_troe=0.6, t3=100.0, t1=2000.0, t2=5000.0)
+
+    assert np.all(np.isfinite(result))
+    np.testing.assert_allclose(result[0], result[1])

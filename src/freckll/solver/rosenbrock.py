@@ -1,7 +1,7 @@
 import math
 import time
 from collections import deque
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 from astropy import units as u
@@ -27,7 +27,14 @@ def update_timestep(timestep: float, error: float, min_factor: float = 0.1, max_
 
 
 def step_second_order_rosenbrock(
-    f: DyCallable, f_y: FreckllArray, jac_y: spmatrix, y: FreckllArray, t: float, h: float
+    f: DyCallable,
+    f_y: FreckllArray,
+    jac_y: spmatrix,
+    y: FreckllArray,
+    t: float,
+    h: float,
+    num_species: int,
+    dilution_rate: Optional[Callable[[FreckllArray], FreckllArray]] = None,
 ) -> Optional[tuple[FreckllArray, FreckllArray]]:
     """Single step of the second-order Rosenbrock method.
 
@@ -40,6 +47,8 @@ def step_second_order_rosenbrock(
         y: The current solution.
         t: The current time.
         h: The timestep.
+        num_species: The number of species in each layer.
+        dilution_rate: The rate at which each element of y is diluted, if jac_y takes it as zero.
 
     Returns:
         The new solution and its error, or None if the step failed.
@@ -62,11 +71,21 @@ def step_second_order_rosenbrock(
         def solve(rhs: FreckllArray) -> FreckllArray:
             # Refine once, as rounding errors in large steps otherwise cause needless rejections
             x = lu.solve(rhs)
-            return x + lu.solve(rhs - lhs @ x)
+            x = x + lu.solve(rhs - lhs @ x)
+            if dilution_rate is not None:
+                # Dilution keeps the sum of each layer, but rounding errors in it add up in long steps
+                layers = y.reshape(-1, num_species)
+                growth = x.reshape(layers.shape).sum(axis=1) / layers.sum(axis=1)
+                x = x - y * np.repeat(growth, num_species)
+            return x
 
         k1 = solve(f_y)
 
-        new_f = f(t, y + h * k1) - 2 * k1
+        y_stage = y + h * k1
+        new_f = f(t, y_stage) - 2 * k1
+        if dilution_rate is not None:
+            # Dilute y instead of y_stage, as jac_y does not have the dilution of the change in between
+            new_f += h * k1 * dilution_rate(y_stage)
 
         if np.any(np.isnan(new_f)):
             return None
@@ -119,6 +138,11 @@ class Rosenbrock(Solver):
     default_atol = 1e-15
     default_rtol = 0.5
 
+    # Fast reactions that are still settling give a large dilution rate that fades at once. Keeping it
+    # for a whole step would scale all species by a wrong factor. Steady states do not change, as f is
+    # zero there.
+    jacobian_has_dilution_rate = False
+
     def _run_solver(  # noqa: C901
         self,
         f: DyCallable,
@@ -140,6 +164,7 @@ class Rosenbrock(Solver):
         strict: bool = False,
         maxiter: Optional[int] = 1000,
         max_solve_time: Optional[u.Quantity] = None,
+        dilution_rate: Optional[Callable[[FreckllArray], FreckllArray]] = None,
         **kwargs,
     ) -> SolverOutput:
         """Solve the ODE using the Rosenbrock method.
@@ -164,6 +189,7 @@ class Rosenbrock(Solver):
             strict: If True, reject negative values.
             maxiter: The maximum number of iterations.
             max_solve_time: The maximum time to spend solving the ODE.
+            dilution_rate: The rate at which each element of y is diluted, if jac takes it as zero.
         """
         if atol < 1e-20:
             self.warning("atol of %4.2E is below what double precision can follow, the solver may stall", atol)
@@ -228,7 +254,7 @@ class Rosenbrock(Solver):
                     jac_y = jac(t, y_transform)
                     jac_eval += 1
                 f_eval += 1
-                result = step_second_order_rosenbrock(f, f_y, jac_y, y_transform, t, h)
+                result = step_second_order_rosenbrock(f, f_y, jac_y, y_transform, t, h, num_species, dilution_rate)
                 if result is not None:
                     y_new, y_error = result
                     y_new = transform.inverse_transform(y_new)
