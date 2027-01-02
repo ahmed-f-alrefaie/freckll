@@ -69,6 +69,7 @@ Choose a planet and watch its atmosphere change from chemical equilibrium until 
 
 ## How it differs from the full version
 
+- Running on browsers is slower than running on your computer. The full version can solve the full network in 9 seconds, while this version takes about 30 seconds.
 - It uses 40 layers and an analytic temperature profile ([Guillot 2010](https://doi.org/10.1051/0004-6361/200913396)).
 - It has the [Venot2020](https://www.aanda.org/articles/aa/full_html/2020/02/aa36697-19/aa36697-19.html) networks: the reduced one, or the full one with photolysis. The full version includes the chemistry of [Veillet](https://arxiv.org/abs/2505.12152) which includes sulphur.
 - GJ 1214 b uses the starlight of GJ 436, a similar star.
