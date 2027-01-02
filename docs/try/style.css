@@ -1,0 +1,219 @@
+.try {
+  --surface: #ffffff;
+  --grid: #e6e6e6;
+  --ink: #191919;
+  --ink-2: #666666;
+  --s1: #257de0;
+  --s2: #f47230;
+  --s3: #00b894;
+  --s4: #f2a600;
+  --s5: #ee7fac;
+  --s6: #008a17;
+  --s7: #6a4ce2;
+  --s8: #ec4647;
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1rem;
+  color: var(--ink);
+  font-size: 0.7rem;
+}
+[data-md-color-scheme="slate"] .try {
+  --surface: #191919;
+  --grid: #333333;
+  --ink: #efefef;
+  --ink-2: #9c9c9c;
+  --s1: #338ced;
+  --s2: #e76624;
+  --s3: #00a888;
+  --s4: #d28e05;
+  --s5: #e24d8b;
+  --s6: #0aac23;
+  --s7: #9887ef;
+  --s8: #eb6263;
+}
+.try .series-1 {
+  --color: var(--s1);
+}
+.try .series-2 {
+  --color: var(--s2);
+}
+.try .series-3 {
+  --color: var(--s3);
+}
+.try .series-4 {
+  --color: var(--s4);
+}
+.try .series-5 {
+  --color: var(--s5);
+}
+.try .series-6 {
+  --color: var(--s6);
+}
+.try .series-7 {
+  --color: var(--s7);
+}
+.try .series-8 {
+  --color: var(--s8);
+}
+
+.try form,
+.try-card {
+  background: var(--surface);
+  border: 1px solid var(--grid);
+  border-radius: 8px;
+  padding: 0.8rem;
+}
+.try form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+.try form label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2rem;
+}
+.try form output {
+  color: var(--ink-2);
+}
+.try select,
+.try input[type="range"] {
+  width: 100%;
+}
+.try input {
+  accent-color: var(--s1);
+}
+.try select,
+.try button {
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--ink-2);
+  border-radius: 6px;
+  padding: 0.35rem 0.6rem;
+}
+.try form .try-check {
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.try-check small {
+  display: block;
+  color: var(--ink-2);
+}
+.try-buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+.try button {
+  cursor: pointer;
+}
+.try button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.try #try-run {
+  flex: 1;
+  font-weight: 700;
+  color: #ffffff;
+  background: #1c66ba;
+  border-color: #1c66ba;
+}
+.try :focus-visible {
+  outline: 2px solid var(--s1);
+  outline-offset: 2px;
+}
+.try #try-status {
+  margin: 0 0 0.5rem;
+  min-height: 1.4em;
+}
+.try-plot {
+  position: relative;
+}
+.try svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: pan-y;
+}
+.try svg text {
+  fill: var(--ink-2);
+  font-size: 13px;
+}
+.try .grid {
+  stroke: var(--grid);
+}
+.try .crosshair {
+  stroke: var(--ink-2);
+}
+.try path.series {
+  fill: none;
+  stroke: var(--color);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.try #try-tooltip {
+  position: absolute;
+  right: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--surface);
+  border: 1px solid var(--grid);
+  border-radius: 6px;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+.try #try-tooltip.left {
+  right: auto;
+  left: 10%;
+}
+.try #try-tooltip strong {
+  color: var(--ink);
+}
+.try #try-tooltip [class]::before,
+.try #try-legend button::before {
+  content: "";
+  display: inline-block;
+  width: 0.9rem;
+  height: 2px;
+  margin-right: 0.35rem;
+  vertical-align: middle;
+  background: var(--color);
+}
+.try #try-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-bottom: 0.5rem;
+}
+.try #try-legend button {
+  border-color: transparent;
+  padding: 0.2rem 0.4rem;
+}
+.try #try-legend button[aria-pressed="false"] {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+.try-time {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+.try details {
+  overflow-x: auto;
+  margin: 0.8rem 0 0;
+}
+.try table {
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+.try th,
+.try td {
+  padding: 0.15rem 0.6rem 0.15rem 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 60em) {
+  .try {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

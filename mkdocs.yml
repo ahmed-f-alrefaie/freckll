@@ -9,6 +9,7 @@ copyright: Maintained by <a href="https://ahmed-f-alrefaie.com">ahmed-f-alrefaie
 
 nav:
   - Home: index.md
+  - Try FRECKLL: try.md
   - Installation: installation.md
   - Introduction: introduction.md
   - Getting Started: gettingstarted.md
